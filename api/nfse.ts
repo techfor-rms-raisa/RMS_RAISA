@@ -29,7 +29,12 @@
  * Pré-requisitos: sql/2026-11-30_nfse_01_schema.sql; env NFSE_MASTER_KEY;
  *                 npm i node-forge + @types/node-forge
  *
- * Versão: 1.0 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.1 — 30/11/2026 — Messias + Claude DEV
+ *   v1.1: FIX "action desconhecida: undefined" — useCrmApi envia a action na QUERY
+ *         (?action=...) também no POST; agora o roteador lê query OU body.
+ *         FIX "user_id obrigatório" — autenticar() aceita user_id na query ou no
+ *         body e faz parse do body quando chega como string.
+ *   v1.0: versão inicial
  */
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
@@ -55,8 +60,16 @@ function ipDe(req: VercelRequest): string | null {
   return v ? v.split(',')[0].trim() : null;
 }
 
+/** Body JSON mesmo quando o runtime entrega string (content-type ausente/inesperado). */
+function bodyDe(req: VercelRequest): any {
+  const b = req.body;
+  if (!b) return {};
+  if (typeof b === 'string') { try { return JSON.parse(b); } catch { return {}; } }
+  return b;
+}
+
 async function autenticar(req: VercelRequest, res: VercelResponse): Promise<UsuarioAtual | null> {
-  const valor = req.method === 'GET' ? req.query.user_id : req.body?.user_id;
+  const valor = req.query.user_id ?? bodyDe(req).user_id;
   const raw = typeof valor === 'number' ? String(valor) : str(valor);
   const userId = Number(raw);
   if (!raw || !Number.isInteger(userId) || userId <= 0) {
@@ -97,7 +110,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // ─── POST ───────────────────────────────────────────────────────────
     if (req.method === 'POST') {
-      const body = req.body || {};
+      const body = bodyDe(req);
+      // v1.1: useCrmApi manda ?action= na query tambem no POST; o body e fallback
+      const action = str(req.query.action) || str(body.action);
       const u = await autenticar(req, res);
       if (!u) return;
 
@@ -107,7 +122,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!empresa) return res.status(404).json({ success: false, error: 'Empresa não encontrada' });
 
       // ── cadastrar_certificado (Admin) ──
-      if (body.action === 'cadastrar_certificado') {
+      if (action === 'cadastrar_certificado') {
         if (!isAdmin(u)) return res.status(403).json({ success: false, error: 'Somente Administrador cadastra certificado' });
         if (!chaveMestraOk()) return res.status(500).json({ success: false, error: 'NFSE_MASTER_KEY não configurada no Vercel' });
 
@@ -143,7 +158,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       // ── conectar (teste real no ADN) ──
-      if (body.action === 'conectar') {
+      if (action === 'conectar') {
         const senha = typeof body.senha === 'string' ? body.senha : '';
         if (!senha) return res.status(400).json({ success: false, error: 'Informe a senha do certificado' });
         if (!empresa.ativo) return res.status(400).json({ success: false, error: 'Empresa inativa' });
@@ -186,7 +201,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       // ── remover_certificado (Admin) ──
-      if (body.action === 'remover_certificado') {
+      if (action === 'remover_certificado') {
         if (!isAdmin(u)) return res.status(403).json({ success: false, error: 'Somente Administrador remove certificado' });
         await removerCertificado(empresaId);
         await auditar(u, 'REMOVER_CERT', empresaId, {}, ip);
@@ -194,7 +209,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       // ── atualizar_empresa (Admin) ──
-      if (body.action === 'atualizar_empresa') {
+      if (action === 'atualizar_empresa') {
         if (!isAdmin(u)) return res.status(403).json({ success: false, error: 'Somente Administrador edita empresa' });
         const campos: Record<string, unknown> = {};
         const nome = str(body.nome); if (nome) campos.nome = nome.slice(0, 120);
@@ -214,7 +229,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json({ success: true });
       }
 
-      return res.status(400).json({ success: false, error: `action desconhecida: ${body.action}` });
+      return res.status(400).json({ success: false, error: `action desconhecida: ${action}` });
     }
 
     return res.status(405).json({ success: false, error: 'Método não permitido' });
