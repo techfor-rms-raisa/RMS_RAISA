@@ -2,7 +2,10 @@
  * NfsePage.tsx — Módulo FINANCEIRO › NFS-e Nacional
  *
  * Caminho: src/components/nfse/NfsePage.tsx
- * Versão: 1.0 (spike — 30/11/2026)
+ * Versão: 1.1 (spike — 30/11/2026)
+ *   v1.1: FIX loop infinito de requisições — `carregar` dependia do objeto `api`
+ *         (novo a cada render do useCrmApi); agora depende de `get`/`post` (estáveis).
+ *   v1.0: versão inicial
  *
  * Port da interface do "NFS-e Downloader" (static/index.html) para o RMS-RAISA.
  * Nesta versão (spike): cards das empresas, cadastro do certificado A1 (Admin),
@@ -115,7 +118,7 @@ const lerArquivoBase64 = (file: File): Promise<string> =>
 // ════════════════════════════════════════════════════════════
 
 const NfsePage: React.FC<Props> = ({ currentUser }) => {
-  const api = useCrmApi('/api/nfse');
+  const { get, post } = useCrmApi('/api/nfse');
   const isAdmin = currentUser.tipo_usuario === 'Administrador';
 
   const [empresas, setEmpresas] = useState<EmpresaResumo[]>([]);
@@ -142,14 +145,14 @@ const NfsePage: React.FC<Props> = ({ currentUser }) => {
   // ── carregar ──
   const carregar = useCallback(async () => {
     setCarregando(true);
-    const r = await api.get<{ success: boolean; empresas: EmpresaResumo[]; chave_mestra_ok: boolean }>(
+    const r = await get<{ success: boolean; empresas: EmpresaResumo[]; chave_mestra_ok: boolean }>(
       'listar_empresas', { user_id: currentUser.id });
     setCarregando(false);
     if (r.ok && r.data) {
       setEmpresas(r.data.empresas || []);
       setChaveMestraOk(!!r.data.chave_mestra_ok);
     } else avisar('erro', r.error || 'Falha ao carregar empresas');
-  }, [api, currentUser.id]);
+  }, [get, currentUser.id]);
 
   useEffect(() => { carregar(); }, [carregar]);
 
@@ -160,7 +163,7 @@ const NfsePage: React.FC<Props> = ({ currentUser }) => {
     setOcupado(cadEmpresa);
     try {
       const pfx_base64 = await lerArquivoBase64(cadArquivo);
-      const r = await api.post<{ success: boolean; certificado: InfoCertificado }>('cadastrar_certificado', {
+      const r = await post<{ success: boolean; certificado: InfoCertificado }>('cadastrar_certificado', {
         user_id: currentUser.id, empresa_id: cadEmpresa, pfx_base64, senha: cadSenha,
       });
       if (r.ok && r.data?.success) {
@@ -178,7 +181,7 @@ const NfsePage: React.FC<Props> = ({ currentUser }) => {
   const remover = async (id: string) => {
     if (!window.confirm('Remover o certificado desta empresa? Será necessário cadastrar novamente.')) return;
     setOcupado(id);
-    const r = await api.post<{ success: boolean }>('remover_certificado', { user_id: currentUser.id, empresa_id: id });
+    const r = await post<{ success: boolean }>('remover_certificado', { user_id: currentUser.id, empresa_id: id });
     setOcupado(null);
     if (r.ok) { avisar('ok', 'Certificado removido'); setSessoes(prev => { const n = { ...prev }; delete n[id]; return n; }); await carregar(); }
     else avisar('erro', r.error || 'Falha ao remover');
@@ -190,7 +193,7 @@ const NfsePage: React.FC<Props> = ({ currentUser }) => {
     if (!s.senha) return avisar('erro', 'Digite a senha do certificado');
     setOcupado(id);
     setSessao(id, { erro: undefined, corpoErro: undefined, teste: undefined });
-    const r = await api.post<RespConectar>('conectar', { user_id: currentUser.id, empresa_id: id, senha: s.senha });
+    const r = await post<RespConectar>('conectar', { user_id: currentUser.id, empresa_id: id, senha: s.senha });
     setOcupado(null);
     if (r.ok && r.data?.success && r.data.teste) {
       setSessao(id, { conectada: true, certificado: r.data.certificado, teste: r.data.teste });
