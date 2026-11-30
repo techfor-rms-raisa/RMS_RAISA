@@ -16,10 +16,16 @@
  *
  * Só GET: o módulo é de consulta — não emite, não cancela, não assina nada.
  *
- * Versão: 1.0 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.1 — 30/11/2026 — Messias + Claude DEV
+ *   v1.1: lerCertificado() usa OpenSSL nativo (tls.createSecureContext +
+ *         crypto.X509Certificate) com node-forge como fallback — PFX exportado
+ *         pelo Windows 11 falhava no forge ("Unsupported PKCS#12 SafeBag type").
+ *   v1.0: versão inicial
  */
 
 import https from 'https';
+import tls from 'tls';
+import crypto from 'crypto';
 import zlib from 'zlib';
 import forge from 'node-forge';
 
@@ -67,11 +73,50 @@ function extrairCnpj(cn: string): string {
   return m ? m[1] : '';
 }
 
+/** Mensagens do OpenSSL que significam "senha errada" (não "formato não suportado"). */
+const RE_SENHA_ERRADA = /mac verify failure|mac verify error|invalid password|bad decrypt/i;
+
+function infoDeX509(x: crypto.X509Certificate): InfoCertificado {
+  const subject = x.subject.split('\n').join(', ');
+  const cn = (x.subject.split('\n').find(l => l.startsWith('CN=')) || '').slice(3);
+  const ate = new Date(x.validTo);
+  return {
+    subject,
+    cnpj: extrairCnpj(cn),
+    valido_ate: ate.toISOString(),
+    valido_desde: new Date(x.validFrom).toISOString(),
+    emissor: x.issuer.split('\n').join(', '),
+    expirado: ate < new Date(),
+  };
+}
+
 /**
- * Abre o .pfx com a senha e devolve os dados do certificado.
- * Lança AdnError se a senha estiver errada ou o arquivo for inválido.
+ * Leitor 1 (preferencial): OpenSSL nativo do Node via tls.createSecureContext.
+ * É o MESMO parser que o https.Agent usa no mTLS, então "abriu aqui" == "vai
+ * abrir na conexão". Entende PBES2/AES-256 (export do Windows 11) e 3DES
+ * (Windows 10). Devolve null quando o formato não é suportado (ex.: RC2-40
+ * de ferramentas antigas) para o leitor 2 tentar.
  */
-export function lerCertificado(pfx: Buffer, senha: string): InfoCertificado {
+function lerCertificadoNativo(pfx: Buffer, senha: string): InfoCertificado | null {
+  let ctx: tls.SecureContext;
+  try {
+    ctx = tls.createSecureContext({ pfx, passphrase: senha });
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    if (RE_SENHA_ERRADA.test(msg)) {
+      throw new AdnError('Não foi possível abrir o certificado: senha incorreta.');
+    }
+    return null; // formato não suportado pelo OpenSSL → tentar node-forge
+  }
+  // getCertificate(false) devolve o DER do certificado do titular (API interna
+  // estável do Node ≥ 12; se ausente, cai para o leitor 2 só para extrair os dados).
+  const der: Buffer | undefined = (ctx as any).context?.getCertificate?.(false);
+  if (!der || !der.length) return null;
+  return infoDeX509(new crypto.X509Certificate(der));
+}
+
+/** Leitor 2 (fallback): node-forge — formatos legados que o OpenSSL 3 não abre. */
+function lerCertificadoForge(pfx: Buffer, senha: string): InfoCertificado {
   let p12: forge.pkcs12.Pkcs12Pfx;
   try {
     const asn1 = forge.asn1.fromDer(forge.util.createBuffer(pfx.toString('binary')));
@@ -114,6 +159,19 @@ export function lerCertificado(pfx: Buffer, senha: string): InfoCertificado {
     emissor: fmt(titular.issuer.attributes),
     expirado: titular.validity.notAfter < agora,
   };
+}
+
+/**
+ * Abre o .pfx com a senha e devolve os dados do certificado.
+ * Lança AdnError se a senha estiver errada ou o arquivo for inválido.
+ *
+ * v1.1: OpenSSL nativo primeiro (export do Windows 11 gerava
+ * "Unsupported PKCS#12 SafeBag type" no node-forge); forge só como fallback.
+ */
+export function lerCertificado(pfx: Buffer, senha: string): InfoCertificado {
+  const nativo = lerCertificadoNativo(pfx, senha);
+  if (nativo) return nativo;
+  return lerCertificadoForge(pfx, senha);
 }
 
 // ─── XML ─────────────────────────────────────────────────────────────────────
