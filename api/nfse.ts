@@ -45,7 +45,9 @@
  * Pré-requisitos: sql/2026-11-30_nfse_01_schema.sql + 03_sync_e_listagem.sql;
  *                 env NFSE_MASTER_KEY; npm i node-forge fast-xml-parser jszip
  *
- * Versão: 2.0 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 2.1 — 30/11/2026 — Messias + Claude DEV
+ *   v2.1: "conectar" com prazo de 20 s (AdnPrazoError → mensagem de instabilidade
+ *         do ADN, em vez de ~50 s de retentativas).
  *   v2.0: ações de sincronização, listagem e exports (lib/nfse/nfse-sync.ts,
  *         nfse-export.ts, nfse-parser.ts). maxDuration 60 → 120 (orçamento de
  *         40 s de lotes + folga para retentativa/uploads; vercel.json permite 300).
@@ -58,7 +60,7 @@
  */
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { AdnClient, AdnError, lerCertificado } from '../lib/nfse/nfse-adn-client.js';
+import { AdnClient, AdnError, AdnPrazoError, lerCertificado } from '../lib/nfse/nfse-adn-client.js';
 import { chaveMestraOk } from '../lib/nfse/nfse-crypto.js';
 import {
   PERFIS_PERMITIDOS, auditar, atualizarEmpresa, carregarEmpresa, carregarPfx, carregarUsuario,
@@ -78,6 +80,8 @@ export const config = { maxDuration: 120 };
 /** v2.0: chave de acesso (50 dígitos) ou o fallback "nsu-<n>" do sincronizador. */
 const RE_CHAVE = /^(\d{44,60}|nsu-\d{1,15})$/;
 const RE_JOB = /^[a-f0-9]{12}$/;
+/** v2.1: o "Conectar" desiste em 20 s quando o ADN derruba/segura a conexão */
+const PRAZO_CONECTAR_MS = 20_000;
 const fmtCnpj = (d: string) => d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
 
 function str(v: unknown): string | null {
@@ -153,7 +157,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
 
         if (action === 'historico_sincronizacao') {
-          const historico = await historicoSync(empresaId, 30);
+          // v2.1: 100 linhas — um job longo ocupa várias (1 por invocação) e a tela agrupa por job
+          const historico = await historicoSync(empresaId, 100);
           return res.status(200).json({ success: true, historico });
         }
 
@@ -233,7 +238,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         const client = new AdnClient(pfx, senha, empresa.ambiente, empresa.cnpj);
         try {
-          const teste = await client.testarConexao();
+          const teste = await client.testarConexao(Date.now() + PRAZO_CONECTAR_MS);
           await registrarTeste(empresaId, true);
           await auditar(u, 'CONECTAR', empresaId, {
             ambiente: empresa.ambiente, status_http: teste.status_http,
@@ -248,7 +253,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           // em não-OK e o corpo bruto do ADN é exatamente o que precisamos ver no spike.
           return res.status(200).json({
             success: false,
-            error: `Certificado aberto, mas o ADN recusou a conexão: ${e?.message || e}`,
+            error: e instanceof AdnPrazoError
+              ? `Certificado aberto, mas o ADN não respondeu em ${PRAZO_CONECTAR_MS / 1000} s (instabilidade do ambiente nacional). Tente de novo em alguns minutos. Detalhe: ${e.message}`
+              : `Certificado aberto, mas o ADN recusou a conexão: ${e?.message || e}`,
             status_adn: e?.status ?? null,
             corpo_adn: corpo.slice(0, 2000),
             certificado: info,

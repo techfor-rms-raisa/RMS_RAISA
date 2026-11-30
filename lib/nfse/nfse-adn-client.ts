@@ -16,7 +16,10 @@
  *
  * Só GET: o módulo é de consulta — não emite, não cancela, não assina nada.
  *
- * Versão: 1.3 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.4 — 30/11/2026 — Messias + Claude DEV
+ *   v1.4: testarConexao(prazo?) — o "Conectar" desiste em ~20 s em vez de
+ *         ~50 s de retentativas quando o ADN derruba a conexão (ECONNRESET
+ *         intermitente observado em 30/11/2026 15:53).
  *   v1.3: PRAZO por invocação (sincronização serverless): buscarLote(nsu, prazo)
  *         limita o timeout de cada GET ao tempo restante e, se a retentativa
  *         (429/5xx/rede) não couber no prazo, lança AdnPrazoError — retomável na
@@ -311,8 +314,11 @@ export class AdnClient {
     return { status: 200, corpo: resp.json, bruto: resp.texto };
   }
 
-  /** Sonda o NSU 0 para validar certificado/mTLS. Devolve também o bruto para conferência. */
-  async testarConexao(): Promise<{
+  /**
+   * Sonda o NSU 0 para validar certificado/mTLS. Devolve também o bruto para conferência.
+   * v1.4: `prazo` (epoch ms) opcional — ver AdnPrazoError.
+   */
+  async testarConexao(prazo?: number): Promise<{
     ok: true;
     status_http: number;
     status_processamento: string | null;
@@ -321,7 +327,7 @@ export class AdnClient {
     cnpj_consulta: string;
     amostra_bruta: string;
   }> {
-    const { status, corpo, bruto } = await this.buscarLote(0);
+    const { status, corpo, bruto } = await this.buscarLote(0, prazo);
     const lote: any[] = Array.isArray(corpo?.LoteDFe) ? corpo.LoteDFe : [];
     // amostra sem o base64 dos XMLs (pode ser enorme) — mostra as chaves do contrato
     const amostra = status === 200

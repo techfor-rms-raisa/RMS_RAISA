@@ -8,7 +8,9 @@
  * Perfis: Administrador | Financeiro (decisão Messias 30/11/2026).
  * Cadastro/remoção de certificado: somente Administrador.
  *
- * Versão: 1.1 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.2 — 30/11/2026 — Messias + Claude DEV
+ *   v1.2: listarEmpresas devolve ultima_execucao (status/NSU/usuário da última
+ *         sincronização terminada) para o card da NfsePage v2.
  *   v1.1: v2 do módulo — listarDocumentos (RPC nfse_listar_documentos),
  *         documentoPorChave, eventosDaNota, historicoSync, cancelarJobSync;
  *         listarEmpresas devolve sync_em_andamento. REQUER a migration
@@ -87,6 +89,10 @@ export interface EmpresaResumo {
   total_documentos: number;
   /** v1.1: há trava de sincronização válida (outra aba/usuário sincronizando) */
   sync_em_andamento: boolean;
+  /** v1.2: última execução TERMINADA (CONCLUIDO | ERRO | CANCELADO) — linha do card */
+  ultima_execucao: {
+    status: string; fim: string | null; nsu_final: number | null; mensagem: string | null; usuario: string | null;
+  } | null;
 }
 
 export async function listarEmpresas(): Promise<EmpresaResumo[]> {
@@ -103,6 +109,16 @@ export async function listarEmpresas(): Promise<EmpresaResumo[]> {
       .select('id', { count: 'exact', head: true })
       .eq('empresa_id', e.id)
       .eq('tipo', 'NFSE');
+    // v1.2: última execução terminada (o histórico completo fica na aba Sincronizações)
+    const { data: ult } = await sb()
+      .from('nfse_sync_log')
+      .select('status, fim, nsu_final, mensagem, usuario:app_users(nome_usuario)')
+      .eq('empresa_id', e.id)
+      .in('status', ['CONCLUIDO', 'ERRO', 'CANCELADO'])
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const u = (ult as any)?.usuario;
     out.push({
       id: e.id, nome: e.nome, cnpj: e.cnpj, ambiente: e.ambiente, ativo: e.ativo,
       certificado_cadastrado: !!e.pfx_cifrado,
@@ -114,6 +130,11 @@ export async function listarEmpresas(): Promise<EmpresaResumo[]> {
       ultimo_teste_em: e.ultimo_teste_em, ultimo_teste_ok: e.ultimo_teste_ok,
       total_documentos: count || 0,
       sync_em_andamento: !!e.sync_lock_ate && new Date(e.sync_lock_ate) > new Date(),
+      ultima_execucao: ult ? {
+        status: (ult as any).status, fim: (ult as any).fim,
+        nsu_final: (ult as any).nsu_final ?? null, mensagem: (ult as any).mensagem ?? null,
+        usuario: (Array.isArray(u) ? u[0]?.nome_usuario : u?.nome_usuario) ?? null,
+      } : null,
     });
   }
   return out;

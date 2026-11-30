@@ -20,7 +20,9 @@
  *   6. Cancelamento nos dois sentidos: evento depois da nota (marca a nota já
  *      gravada) e nota depois do evento (já nasce cancelada).
  *
- * Versão: 1.0 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.1 — 30/11/2026 — Messias + Claude DEV
+ *   v1.1: em REJEICAO, a lista Erros do ADN entra na mensagem (aba Sincronizações).
+ *   v1.0: versão inicial
  */
 
 import crypto from 'crypto';
@@ -330,6 +332,10 @@ export async function sincronizarInvocacao(e: EntradaSync): Promise<ResultadoSyn
         r.status_adn = err.status ?? null;
         r.corpo_adn = (err.corpo || '').slice(0, 2000);
       }
+      // v1.1: a lista Erros do ADN também vai para o histórico (nfse_sync_log.mensagem)
+      if (r.erros_adn?.length) {
+        r.mensagem += ` Erros do ADN: ${r.erros_adn.map(resumirErroAdn).join(' | ')}`;
+      }
     }
   } finally {
     r.pausa_ms = e.client.pausaMs;
@@ -338,6 +344,16 @@ export async function sincronizarInvocacao(e: EntradaSync): Promise<ResultadoSyn
     if (!r.continuar) await store.liberarLock(e.empresa.id, jobId);
   }
   return r;
+}
+
+/** v1.1: "E2220 — descrição" a partir de um item de Erros (nomes de campo tolerantes). */
+function resumirErroAdn(e: unknown): string {
+  if (!e || typeof e !== 'object') return String(e);
+  const o = e as Record<string, unknown>;
+  const cod = o.Codigo ?? o.codigo ?? o.Code ?? '';
+  const desc = o.Descricao ?? o.descricao ?? o.Mensagem ?? o.mensagem ?? '';
+  const txt = [cod, desc].filter(Boolean).join(' — ');
+  return (txt || JSON.stringify(o)).slice(0, 200);
 }
 
 // ─── Implementação Supabase ──────────────────────────────────────────────────
