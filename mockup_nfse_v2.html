@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mockup — FINANCEIRO › NFS-e Nacional v2</title>
+<style>
+  :root{--pri:#533738;--pri2:#6d4a4b;--ink:#1F2937;--mut:#6B7280;--line:#E5E7EB;--bg:#F9FAFB;--new:#F59E0B;--ok:#15803D;--warn:#B45309;--bad:#B91C1C;}
+  *{box-sizing:border-box;margin:0;padding:0;font-family:'Segoe UI',system-ui,sans-serif;}
+  body{background:#111827;padding:28px;color:var(--ink);}
+  .hint{color:#9CA3AF;font-size:12px;text-align:center;margin-bottom:6px;}
+  .hint b{color:#FCD34D;}
+  h1.sec{color:#E5E7EB;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;margin:30px auto 10px;max-width:1240px;}
+  h1.sec span{color:#FCD34D;}
+  .screen{background:#F3F4F6;border-radius:12px;padding:20px;max-width:1240px;margin:0 auto;}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px;}
+  .top h2{font-size:22px;display:flex;align-items:center;gap:8px;}
+  .top h2 .ic{width:20px;height:20px;border-radius:4px;background:var(--pri);}
+  .top p{font-size:12.5px;color:var(--mut);margin-top:4px;}
+  .btn{border:1px solid transparent;border-radius:7px;padding:7px 12px;font-size:12.5px;font-weight:600;color:#fff;background:var(--pri);white-space:nowrap;display:inline-flex;align-items:center;gap:6px;}
+  .btn.out{background:#fff;color:#374151;border-color:#D1D5DB;}
+  .btn.red{background:#fff;color:var(--bad);border-color:#FECACA;}
+  .btn.sm{padding:5px 9px;font-size:11.5px;}
+  .btn[disabled]{opacity:.45;}
+  .new{outline:2px dashed var(--new);outline-offset:3px;border-radius:8px;}
+  .tag-new{display:inline-block;background:var(--new);color:#fff;font-size:9px;border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle;font-weight:700;}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;}
+  .tab{font-size:13px;color:var(--mut);padding:10px 14px;}
+  .tab.on{color:var(--pri);border-bottom:2px solid var(--pri);font-weight:600;}
+  .tab .n{background:#F5EFEF;color:var(--pri);border-radius:10px;padding:1px 7px;font-size:10.5px;margin-left:4px;}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px;box-shadow:0 1px 2px rgba(0,0,0,.04);}
+  .card h3{font-size:17px;}
+  .card .sub{font-size:11.5px;color:var(--mut);margin-top:2px;}
+  .pill{font-size:11px;font-weight:600;border-radius:999px;padding:3px 9px;white-space:nowrap;}
+  .pill.ok{background:#DCFCE7;color:#166534;} .pill.am{background:#FEF3C7;color:#92400E;} .pill.sync{background:#DBEAFE;color:#1E40AF;}
+  .kv{display:grid;grid-template-columns:130px 1fr;gap:4px 12px;font-size:12px;color:#4B5563;margin:14px 0;}
+  .kv b{color:var(--ink);font-weight:600;}
+  .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  .link{font-size:11.5px;color:var(--mut);text-decoration:underline;margin-left:auto;}
+  .prog{margin-top:12px;border:1px solid #BFDBFE;background:#EFF6FF;border-radius:8px;padding:10px 12px;font-size:12px;color:#1E3A8A;}
+  .bar{height:6px;background:#DBEAFE;border-radius:4px;overflow:hidden;margin:8px 0 6px;}
+  .bar i{display:block;height:100%;width:35%;background:#2563EB;border-radius:4px;animation:mov 1.6s infinite ease-in-out;}
+  @keyframes mov{0%{margin-left:-35%}100%{margin-left:100%}}
+  .prog .row{display:flex;justify-content:space-between;align-items:center;gap:10px;}
+  .last{margin-top:12px;font-size:11.5px;color:var(--mut);border-top:1px solid #F3F4F6;padding-top:10px;}
+  .last b.ok{color:var(--ok);}
+  details.diag{margin-top:10px;font-size:11.5px;color:var(--mut);}
+  details.diag summary{cursor:pointer;}
+  .admin{border-top:1px solid #F3F4F6;margin-top:12px;padding-top:10px;display:flex;gap:8px;}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px;}
+  .kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;}
+  .kpi small{font-size:10.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;}
+  .kpi div{font-size:20px;font-weight:700;margin-top:4px;}
+  .kpi span{font-size:12px;color:var(--mut);}
+  .filtros{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;}
+  .sel{border:1px solid #D1D5DB;border-radius:7px;padding:7px 10px;font-size:12.5px;background:#fff;white-space:nowrap;}
+  .sel small{color:var(--mut);margin-right:4px;}
+  .busca{flex:1;min-width:220px;border:1px solid #D1D5DB;border-radius:7px;padding:7px 10px;font-size:12.5px;color:#9CA3AF;}
+  .barra{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12.5px;color:#374151;}
+  .barra .esp{margin-left:auto;display:flex;gap:8px;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden;}
+  th{background:var(--bg);color:#4B5563;font-size:10.5px;text-transform:uppercase;font-weight:600;text-align:left;padding:9px 10px;letter-spacing:.3px;}
+  th.r,td.r{text-align:right;} th.c,td.c{text-align:center;}
+  td{padding:8px 10px;border-top:1px solid #F3F4F6;vertical-align:middle;}
+  td small{display:block;color:var(--mut);font-size:11px;}
+  .pp{font-size:10.5px;font-weight:700;border-radius:5px;padding:2px 7px;}
+  .pp.e{background:#ECFDF5;color:#047857;} .pp.t{background:#EFF6FF;color:#1D4ED8;} .pp.i{background:#F3F4F6;color:#4B5563;}
+  .st{font-size:11px;font-weight:600;} .st.a{color:var(--ok);} .st.c{color:var(--bad);}
+  tr.canc td{background:#FEF2F2;} tr.canc td.num{text-decoration:line-through;color:var(--mut);}
+  tr.ret td.ret{color:var(--warn);font-weight:600;}
+  .ib{display:inline-block;border:1px solid #D1D5DB;border-radius:6px;padding:2px 7px;font-size:11px;color:#374151;background:#fff;}
+  tr.ev td{background:#FFFBEB;font-size:11.5px;color:#78350F;}
+  .pag{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--mut);margin-top:8px;}
+  .ilus{font-size:10.5px;color:var(--mut);font-style:italic;font-weight:400;}
+  .leg{max-width:1240px;margin:12px auto 0;background:#1F2937;border:1px solid #374151;border-radius:10px;padding:14px 16px;color:#D1D5DB;font-size:12.5px;line-height:1.7;}
+  .leg b{color:#fff;} .leg ol{padding-left:18px;}
+  .toast{max-width:1240px;margin:10px auto 0;}
+</style></head>
+<body>
+
+<p class="hint">Mockup estático para aprovação (Regra 9). Elementos com contorno <b>tracejado âmbar</b> são novos na v2. Nomes, valores e contagens são <b>ilustrativos</b>.</p>
+
+<!-- ═══════════════════════════════ TELA 1 ═══════════════════════════════ -->
+<h1 class="sec">Tela 1 — Aba <span>Empresas</span> (cards, durante uma sincronização)</h1>
+<div class="screen">
+  <div class="top">
+    <div>
+      <h2><span class="ic"></span>NFS-e Nacional</h2>
+      <p>Notas fiscais de serviço emitidas e tomadas, direto do ADN (gov.br/nfse). A senha do certificado é digitada por sessão e nunca é armazenada.</p>
+    </div>
+    <button class="btn out">↻ Atualizar</button>
+  </div>
+
+  <div class="tabs new">
+    <div class="tab on">Empresas</div>
+    <div class="tab">Notas fiscais <span class="n">312</span></div>
+    <div class="tab">Sincronizações</div>
+  </div>
+
+  <div class="grid2">
+    <!-- Card conectado + sincronizando -->
+    <div class="card">
+      <div class="top" style="margin:0">
+        <div><h3>TECHFOR TI</h3><p class="sub">CNPJ 00.000.000/0001-00 <span class="ilus">(ilustrativo)</span> · ambiente <b>producao</b></p></div>
+        <span class="pill sync new">⟳ Sincronizando</span>
+      </div>
+      <div class="kv">
+        <span>Titular:</span><b class="new" style="padding:0 4px">TECHFOR TI LTDA <span class="ilus">(CN do certificado, sem o "C=BR")</span></b>
+        <span>Válido até:</span><b>09/09/2027</b>
+        <span>Último NSU:</span><b>584</b>
+        <span>Notas na base:</span><b>312</b>
+      </div>
+      <div class="acts">
+        <span style="font-size:12px;color:var(--ok)">● Sessão ativa (senha em memória)</span>
+        <a class="link">Desconectar</a>
+      </div>
+
+      <div class="prog new">
+        <div class="row"><b>Sincronizando com o ADN…</b><button class="btn red sm">✕ Cancelar</button></div>
+        <div class="bar"><i></i></div>
+        <div class="row"><span>12 lotes · NSU 584 · <b>37 notas</b> e <b>4 eventos</b> novos · 1 cancelamento</span><span class="ilus">chamada 3 · pausa 1 s</span></div>
+      </div>
+
+      <div class="last new">Última sincronização: 30/11/2026 15:40 — <b class="ok">concluída</b> no NSU 547 · por Messias</div>
+
+      <details class="diag"><summary>Diagnóstico da conexão (resposta bruta do ADN)</summary></details>
+
+      <div class="admin"><button class="btn out sm">Substituir certificado</button><button class="btn red sm">Remover</button></div>
+    </div>
+
+    <!-- Card conectado, parado -->
+    <div class="card">
+      <div class="top" style="margin:0">
+        <div><h3>TECHCOB BPO</h3><p class="sub">CNPJ 00.000.000/0001-00 <span class="ilus">(ilustrativo)</span> · ambiente <b>producao</b></p></div>
+        <span class="pill ok">Conectada</span>
+      </div>
+      <div class="kv">
+        <span>Titular:</span><b>TECHCOB BPO LTDA</b>
+        <span>Válido até:</span><b>15/03/2027</b>
+        <span>Último NSU:</span><b>0</b>
+        <span>Notas na base:</span><b>0</b>
+      </div>
+      <div class="acts new" style="padding:4px">
+        <button class="btn">⟳ Sincronizar</button>
+        <button class="btn out">Ver notas →</button>
+        <a class="link">Ressincronizar do zero…</a>
+      </div>
+      <div class="last new">Nunca sincronizada. A 1ª sincronização baixa todo o histórico disponível no ADN e pode levar alguns minutos — dá para fechar a aba e continuar depois de onde parou.</div>
+      <div class="admin"><button class="btn out sm">Substituir certificado</button><button class="btn red sm">Remover</button></div>
+    </div>
+  </div>
+</div>
+<div class="leg">
+  <b>O que muda na aba Empresas</b>
+  <ol>
+    <li><b>Abas no topo</b>: Empresas · Notas fiscais (contador) · Sincronizações.</li>
+    <li><b>Sincronizar</b> e <b>Ver notas</b> aparecem depois de "Conectar" (a senha continua só em memória e vai em cada chamada).</li>
+    <li><b>Barra de progresso</b> com lotes, NSU, notas/eventos novos e <b>Cancelar</b>. Não mostra % porque o ADN não informa o total de documentos — mostra o que já foi gravado.</li>
+    <li>Se outro usuário estiver sincronizando a mesma empresa, o selo vira <b>"Sincronizando"</b> e o botão fica desabilitado com o aviso "em andamento por outro usuário".</li>
+    <li><b>Titular</b> passa a mostrar o nome do CN (hoje aparece "C=BR"). <b>Resposta bruta do ADN</b> fica recolhida em "Diagnóstico". <b>Rodapé do spike removido.</b></li>
+    <li><b>Ressincronizar do zero</b> (link discreto, pede confirmação): baixa tudo de novo, sem duplicar.</li>
+  </ol>
+</div>
+
+<!-- ═══════════════════════════════ TELA 2 ═══════════════════════════════ -->
+<h1 class="sec">Tela 2 — Aba <span>Notas fiscais</span> (nova)</h1>
+<div class="screen new" style="outline-offset:-2px">
+  <div class="tabs">
+    <div class="tab">Empresas</div>
+    <div class="tab on">Notas fiscais <span class="n">312</span></div>
+    <div class="tab">Sincronizações</div>
+  </div>
+
+  <div class="filtros">
+    <span class="sel"><small>Empresa</small><b>TECHFOR TI</b> ▾</span>
+    <span class="sel"><small>Papel</small>Todas ▾</span>
+    <span class="sel"><small>Status</small>Todas ▾</span>
+    <span class="sel"><small>Competência de</small>08/2026 ▾</span>
+    <span class="sel"><small>até</small>11/2026 ▾</span>
+    <span class="busca">🔎 Número, prestador/tomador, CNPJ, descrição ou chave…</span>
+    <button class="btn out sm">Limpar</button>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><small>Emitidas (ativas)</small><div>148</div><span>R$ 1.284.500,00</span></div>
+    <div class="kpi"><small>Tomadas (ativas)</small><div>157</div><span>R$ 412.930,15</span></div>
+    <div class="kpi"><small>Canceladas</small><div style="color:var(--bad)">7</div><span>fora dos totais</span></div>
+    <div class="kpi"><small>Com retenção (ativas)</small><div style="color:var(--warn)">96</div><span>R$ 58.211,40 retidos</span></div>
+  </div>
+
+  <div class="barra">
+    <span><b>2</b> selecionadas</span>
+    <div class="esp">
+      <button class="btn out sm">⬇ ZIP das selecionadas</button>
+      <button class="btn out sm">⬇ ZIP do filtro (312)</button>
+      <button class="btn sm">⬇ Planilha XLSX do filtro</button>
+    </div>
+  </div>
+
+  <table>
+    <thead><tr>
+      <th class="c">☐</th><th>Compet.</th><th>Emissão</th><th>Número</th><th>Papel</th>
+      <th>Contraparte</th><th class="r">Valor serviço</th><th class="r">Retido</th><th>Status</th><th class="c">Ações</th>
+    </tr></thead>
+    <tbody>
+      <tr class="ret"><td class="c">☑</td><td>11/2026</td><td>28/11/2026<small>14:02</small></td><td class="num">1.204</td><td><span class="pp e">EMITIDA</span></td>
+        <td>CLIENTE EXEMPLO S.A.<small>00.000.000/0001-00</small></td><td class="r">R$ 42.000,00</td><td class="r ret">R$ 4.599,00</td><td><span class="st a">Ativa</span></td>
+        <td class="c"><span class="ib">XML</span> <span class="ib">Eventos</span></td></tr>
+      <tr><td class="c">☑</td><td>11/2026</td><td>27/11/2026<small>09:15</small></td><td class="num">88</td><td><span class="pp t">TOMADA</span></td>
+        <td>FORNECEDOR DE SOFTWARE LTDA<small>00.000.000/0001-00</small></td><td class="r">R$ 3.250,00</td><td class="r">—</td><td><span class="st a">Ativa</span></td>
+        <td class="c"><span class="ib">XML</span> <span class="ib">Eventos</span></td></tr>
+      <tr class="canc"><td class="c">☐</td><td>10/2026</td><td>15/10/2026<small>11:40</small></td><td class="num">1.177</td><td><span class="pp e">EMITIDA</span></td>
+        <td>CLIENTE EXEMPLO S.A.<small>00.000.000/0001-00</small></td><td class="r">R$ 18.900,00</td><td class="r">—</td><td><span class="st c">Cancelada</span></td>
+        <td class="c"><span class="ib">XML</span> <span class="ib" style="border-color:var(--new)">Eventos ▴</span></td></tr>
+      <tr class="ev"><td></td><td colspan="9">Eventos da nota 1.177: <b>e101101 — Cancelamento de NFS-e</b> · 16/10/2026 08:12 · NSU 433</td></tr>
+      <tr class="ret"><td class="c">☐</td><td>10/2026</td><td>02/10/2026<small>16:55</small></td><td class="num">1.160</td><td><span class="pp e">EMITIDA</span></td>
+        <td>OUTRO CLIENTE LTDA<small>00.000.000/0001-00</small></td><td class="r">R$ 27.600,00</td><td class="r ret">R$ 3.022,20</td><td><span class="st a">Ativa</span></td>
+        <td class="c"><span class="ib">XML</span> <span class="ib">Eventos</span></td></tr>
+    </tbody>
+  </table>
+  <div class="pag"><span>1–50 de 312 notas · ordenadas pela emissão (mais recentes primeiro)</span><span><button class="btn out sm" disabled>‹ Anterior</button> <button class="btn out sm">Próxima ›</button></span></div>
+</div>
+<div class="leg">
+  <b>Regras da aba Notas fiscais</b>
+  <ol>
+    <li><b>Competência</b> = mês de competência fiscal da nota (dCompet), não o mês em que chegou no ADN.</li>
+    <li><b>Contraparte</b>: na emitida mostra o tomador; na tomada mostra o prestador.</li>
+    <li>Linha <b>vermelha</b> = cancelada (número riscado, fica fora dos totais). Valor retido em <b>âmbar</b> quando há retenção.</li>
+    <li>Só cancelam a nota os eventos oficiais 101101, 105102, 105104 e 305101. "Solicitação de análise" e "cancelamento indeferido" aparecem em Eventos, mas a nota segue <b>Ativa</b>.</li>
+    <li><b>XML</b> baixa o arquivo original da nota. <b>ZIP</b> leva os XMLs organizados por competência, com os eventos (até 3.000 notas por vez). <b>Planilha</b> segue o filtro atual (até 20.000 notas) e tem uma aba Resumo.</li>
+    <li>Os totais dos cards sempre respeitam o filtro aplicado.</li>
+  </ol>
+</div>
+
+<!-- ═══════════════════════════════ TELA 3 ═══════════════════════════════ -->
+<h1 class="sec">Tela 3 — Aba <span>Sincronizações</span> (nova)</h1>
+<div class="screen new" style="outline-offset:-2px">
+  <div class="tabs">
+    <div class="tab">Empresas</div>
+    <div class="tab">Notas fiscais <span class="n">312</span></div>
+    <div class="tab on">Sincronizações</div>
+  </div>
+  <div class="filtros"><span class="sel"><small>Empresa</small><b>TECHFOR TI</b> ▾</span></div>
+  <table>
+    <thead><tr><th>Início</th><th>Usuário</th><th>NSU</th><th class="r">Novos docs</th><th>Status</th><th>Mensagem</th></tr></thead>
+    <tbody>
+      <tr><td>30/11/2026 15:52</td><td>Messias</td><td>547 → 584</td><td class="r">41</td><td><span class="pill sync">Em andamento</span></td><td>Lote(s) gravado(s) até o NSU 584; continuando…</td></tr>
+      <tr><td>30/11/2026 15:40</td><td>Messias</td><td>0 → 547</td><td class="r">560</td><td><span class="pill ok">Concluída</span></td><td>Sincronização concluída no NSU 547. <span class="ilus">(14 chamadas agrupadas)</span></td></tr>
+      <tr><td>29/11/2026 10:05</td><td>Financeiro</td><td>0 → 0</td><td class="r">0</td><td><span class="pill" style="background:#FEE2E2;color:#991B1B">Erro</span></td><td>O ADN rejeitou a consulta no NSU 0 (REJEICAO). <a style="text-decoration:underline">ver detalhes</a></td></tr>
+    </tbody>
+  </table>
+</div>
+<div class="leg">
+  Cada sincronização é feita em várias chamadas curtas (limite de tempo da Vercel); a tela <b>agrupa as chamadas do mesmo job</b> numa linha só. Erros do ADN mostram a lista <b>Erros</b> devolvida pelo governo.
+</div>
+
+</body></html>

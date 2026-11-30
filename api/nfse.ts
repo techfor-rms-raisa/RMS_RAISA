@@ -5,12 +5,28 @@
  * cross-function bloqueado pelo Deployment Protection em Preview).
  *
  * SPIKE (30/11/2026): cadastro do certificado + teste REAL de conexão no ADN.
- * Sincronização, listagem e exports entram na sessão seguinte, depois de
- * confirmado o contrato da API com a resposta bruta deste teste.
+ * v2.0 (30/11/2026): sincronização incremental, listagem, XML, ZIP e XLSX.
  *
  * AÇÕES
  *   GET  ?action=listar_empresas&user_id=
  *        → { success, empresas: EmpresaResumo[], chave_mestra_ok }
+ *
+ *   GET  ?action=listar_documentos&user_id=&empresa_id=&papel=&status=&comp_de=&comp_ate=&q=&limite=&offset=
+ *        → { success, total, resumo, itens[] }        (v2.0 — RPC nfse_listar_documentos)
+ *   GET  ?action=historico_sincronizacao&user_id=&empresa_id=   → { success, historico[] }   (v2.0)
+ *   GET  ?action=eventos_nota&user_id=&empresa_id=&chave=        → { success, eventos[] }     (v2.0)
+ *
+ *   POST { action:'sincronizar', user_id, empresa_id, senha, job_id?, do_zero?, pausa_ms? }   (v2.0)
+ *        UMA invocação (≤ ~40 s de lotes). Devolve SEMPRE HTTP 200 com
+ *        { success, job_id, status: CONCLUIDO|PARCIAL|ERRO|EM_ANDAMENTO, continuar,
+ *          nsu_inicial, nsu_atual, lotes, notas, eventos, cancelamentos, pausa_ms, mensagem,
+ *          erros_adn?, status_adn?, corpo_adn? }.
+ *        O frontend repete com o mesmo job_id e pausa_ms enquanto continuar=true.
+ *   POST { action:'cancelar_sincronizacao', user_id, empresa_id, job_id }                    (v2.0)
+ *   POST { action:'baixar_xml', user_id, empresa_id, chave }       → { success, url, nome }  (v2.0)
+ *   POST { action:'exportar_zip', user_id, empresa_id, chaves?[] | filtros?, incluir_eventos? }
+ *        → { success, url, nome, total, faltando }   (v2.0 — URL assinada de 10 min)
+ *   POST { action:'exportar_xlsx', user_id, empresa_id, filtros } → { success, url, nome, total } (v2.0)
  *
  *   POST { action:'cadastrar_certificado', user_id, empresa_id, pfx_base64, senha }
  *        (Admin) valida o .pfx com a senha, confere CNPJ raiz × empresa, cifra e grava.
@@ -26,10 +42,13 @@
  * RBAC: user_id obrigatório; perfil Administrador | Financeiro, validado
  *       server-side em app_users (lib/nfse/nfse-persistencia.ts).
  *
- * Pré-requisitos: sql/2026-11-30_nfse_01_schema.sql; env NFSE_MASTER_KEY;
- *                 npm i node-forge + @types/node-forge
+ * Pré-requisitos: sql/2026-11-30_nfse_01_schema.sql + 03_sync_e_listagem.sql;
+ *                 env NFSE_MASTER_KEY; npm i node-forge fast-xml-parser jszip
  *
- * Versão: 1.2 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 2.0 — 30/11/2026 — Messias + Claude DEV
+ *   v2.0: ações de sincronização, listagem e exports (lib/nfse/nfse-sync.ts,
+ *         nfse-export.ts, nfse-parser.ts). maxDuration 60 → 120 (orçamento de
+ *         40 s de lotes + folga para retentativa/uploads; vercel.json permite 300).
  *   v1.2: AdnClient recebe o CNPJ da empresa (cnpjConsulta obrigatório no ADN).
  *   v1.1: FIX "action desconhecida: undefined" — useCrmApi envia a action na QUERY
  *         (?action=...) também no POST; agora o roteador lê query OU body.
@@ -45,9 +64,21 @@ import {
   PERFIS_PERMITIDOS, auditar, atualizarEmpresa, carregarEmpresa, carregarPfx, carregarUsuario,
   isAdmin, listarEmpresas, registrarTeste, removerCertificado, salvarCertificado,
   type UsuarioAtual,
+  // v2.0
+  cancelarJobSync, documentoPorChave, eventosDaNota, filtrosValidos, historicoSync, listarDocumentos,
 } from '../lib/nfse/nfse-persistencia.js';
+import { sincronizarInvocacao } from '../lib/nfse/nfse-sync.js';
+import {
+  MAX_LINHAS_XLSX, MAX_NOTAS_ZIP, docsParaZip, eventosParaZip, gerarXlsx, gerarZip,
+  lerXmlDoBucket, publicarExport, urlXml,
+} from '../lib/nfse/nfse-export.js';
 
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 120 };
+
+/** v2.0: chave de acesso (50 dígitos) ou o fallback "nsu-<n>" do sincronizador. */
+const RE_CHAVE = /^(\d{44,60}|nsu-\d{1,15})$/;
+const RE_JOB = /^[a-f0-9]{12}$/;
+const fmtCnpj = (d: string) => d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
 
 function str(v: unknown): string | null {
   if (Array.isArray(v)) v = v[0];
@@ -104,6 +135,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (action === 'listar_empresas') {
         const empresas = await listarEmpresas();
         return res.status(200).json({ success: true, empresas, chave_mestra_ok: chaveMestraOk(), is_admin: isAdmin(u) });
+      }
+
+      // ── v2.0: leituras por empresa ──
+      if (action === 'listar_documentos' || action === 'historico_sincronizacao' || action === 'eventos_nota') {
+        const empresaId = str(req.query.empresa_id);
+        if (!empresaId) return res.status(400).json({ success: false, error: 'empresa_id obrigatório' });
+        const empresa = await carregarEmpresa(empresaId);
+        if (!empresa) return res.status(404).json({ success: false, error: 'Empresa não encontrada' });
+
+        if (action === 'listar_documentos') {
+          const filtros = filtrosValidos(req.query as Record<string, unknown>);
+          const limite = Math.min(Math.max(Number(str(req.query.limite)) || 50, 1), 200);
+          const offset = Math.max(Number(str(req.query.offset)) || 0, 0);
+          const pagina = await listarDocumentos(empresaId, filtros, limite, offset);
+          return res.status(200).json({ success: true, ...pagina, limite, offset, filtros });
+        }
+
+        if (action === 'historico_sincronizacao') {
+          const historico = await historicoSync(empresaId, 30);
+          return res.status(200).json({ success: true, historico });
+        }
+
+        const chave = str(req.query.chave);
+        if (!chave || !RE_CHAVE.test(chave)) return res.status(400).json({ success: false, error: 'chave inválida' });
+        const eventos = await eventosDaNota(empresaId, chave);
+        return res.status(200).json({ success: true, eventos });
       }
 
       return res.status(400).json({ success: false, error: `action desconhecida: ${action}` });
@@ -228,6 +285,105 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await atualizarEmpresa(empresaId, campos);
         await auditar(u, 'ATUALIZAR_EMPRESA', empresaId, campos, ip);
         return res.status(200).json({ success: true });
+      }
+
+      // ── sincronizar (v2.0) — UMA invocação; o frontend encadeia enquanto continuar=true ──
+      if (action === 'sincronizar') {
+        const senha = typeof body.senha === 'string' ? body.senha : '';
+        if (!senha) return res.status(400).json({ success: false, error: 'Informe a senha do certificado' });
+        if (!empresa.ativo) return res.status(400).json({ success: false, error: 'Empresa inativa' });
+        const jobId = str(body.job_id);
+        if (jobId && !RE_JOB.test(jobId)) return res.status(400).json({ success: false, error: 'job_id inválido' });
+
+        const pfx = await carregarPfx(empresaId);
+        if (!pfx) return res.status(409).json({ success: false, error: 'Certificado não cadastrado para esta empresa' });
+        try { lerCertificado(pfx, senha); }
+        catch (e: any) {
+          await auditar(u, 'SINCRONIZAR_FALHA', empresaId, { etapa: 'senha', erro: e?.message }, ip);
+          return res.status(400).json({ success: false, error: e?.message || 'Senha incorreta' });
+        }
+
+        const doZero = body.do_zero === true;
+        const client = new AdnClient(pfx, senha, empresa.ambiente, empresa.cnpj);
+        try {
+          const r = await sincronizarInvocacao({
+            empresa, userId: u.id, client, jobId, doZero,
+            pausaMs: Number(body.pausa_ms) || null,
+          });
+          if (!jobId && r.status !== 'EM_ANDAMENTO') {
+            await auditar(u, 'SINCRONIZAR', empresaId, { job_id: r.job_id, do_zero: doZero, nsu_inicial: r.nsu_inicial }, ip);
+          }
+          if (r.status === 'ERRO') {
+            await auditar(u, 'SINCRONIZAR_FALHA', empresaId, {
+              etapa: 'adn', job_id: r.job_id, erro: r.mensagem, status_adn: r.status_adn ?? null, nsu: r.nsu_atual,
+            }, ip);
+          }
+          // HTTP 200 sempre: useCrmApi.parseResponse descarta o body em não-OK e o detalhe do ADN vai para a tela
+          return res.status(200).json(r);
+        } finally {
+          client.fechar();
+        }
+      }
+
+      // ── cancelar_sincronizacao (v2.0) ──
+      if (action === 'cancelar_sincronizacao') {
+        const jobId = str(body.job_id);
+        if (!jobId || !RE_JOB.test(jobId)) return res.status(400).json({ success: false, error: 'job_id inválido' });
+        const liberou = await cancelarJobSync(empresaId, jobId, u);
+        await auditar(u, 'SINCRONIZAR_CANCELAR', empresaId, { job_id: jobId, liberou }, ip);
+        return res.status(200).json({ success: true, liberou });
+      }
+
+      // ── baixar_xml (v2.0) — URL assinada de 2 min ──
+      if (action === 'baixar_xml') {
+        const chave = str(body.chave);
+        if (!chave || !RE_CHAVE.test(chave)) return res.status(400).json({ success: false, error: 'chave inválida' });
+        const doc = await documentoPorChave(empresaId, chave);
+        if (!doc) return res.status(404).json({ success: false, error: 'Nota não encontrada' });
+        const nome = `NFSe_${(doc.numero || doc.chave_acesso).replace(/[^\w-]/g, '_')}.xml`;
+        const url = await urlXml(doc.xml_path, nome);
+        await auditar(u, 'DOWNLOAD_XML', empresaId, { chave }, ip);
+        return res.status(200).json({ success: true, url, nome });
+      }
+
+      // ── exportar_zip (v2.0) — por seleção (chaves) ou pelo filtro atual ──
+      if (action === 'exportar_zip') {
+        const incluirEventos = body.incluir_eventos !== false;
+        let chaves: string[];
+        if (Array.isArray(body.chaves) && body.chaves.length) {
+          chaves = [...new Set<string>(body.chaves.map((c: unknown) => String(c).trim()).filter((c: string) => RE_CHAVE.test(c)))];
+        } else {
+          const filtros = filtrosValidos((body.filtros || {}) as Record<string, unknown>);
+          const pag = await listarDocumentos(empresaId, filtros, MAX_NOTAS_ZIP + 1, 0);
+          if (pag.total > MAX_NOTAS_ZIP) {
+            return res.status(200).json({ success: false, error: `O ZIP aceita até ${MAX_NOTAS_ZIP} notas por vez e o filtro tem ${pag.total}. Reduza o período de competência.` });
+          }
+          chaves = pag.itens.map(i => String(i.chave_acesso));
+        }
+        if (!chaves.length) return res.status(200).json({ success: false, error: 'Nenhuma nota para exportar.' });
+        if (chaves.length > MAX_NOTAS_ZIP) {
+          return res.status(200).json({ success: false, error: `O ZIP aceita até ${MAX_NOTAS_ZIP} notas por vez (${chaves.length} selecionadas).` });
+        }
+        const docs = await docsParaZip(empresaId, chaves);
+        const eventos = incluirEventos ? await eventosParaZip(empresaId, docs.map(d => d.chave_acesso)) : new Map();
+        const { zip, faltando } = await gerarZip(docs, eventos, lerXmlDoBucket);
+        const pub = await publicarExport(u.id, empresaId, 'zip', zip);
+        await auditar(u, 'EXPORT_ZIP', empresaId, { notas: docs.length, incluir_eventos: incluirEventos, faltando: faltando.length }, ip);
+        return res.status(200).json({ success: true, ...pub, total: docs.length, faltando: faltando.length });
+      }
+
+      // ── exportar_xlsx (v2.0) — sempre pelo filtro atual ──
+      if (action === 'exportar_xlsx') {
+        const filtros = filtrosValidos((body.filtros || {}) as Record<string, unknown>);
+        const pag = await listarDocumentos(empresaId, filtros, MAX_LINHAS_XLSX, 0);
+        if (pag.total > MAX_LINHAS_XLSX) {
+          return res.status(200).json({ success: false, error: `A planilha aceita até ${MAX_LINHAS_XLSX} notas e o filtro tem ${pag.total}. Reduza o período de competência.` });
+        }
+        const periodo = `${filtros.comp_de || 'início'} a ${filtros.comp_ate || 'hoje'}`;
+        const titulo = `NFS-e — ${empresa.nome} (CNPJ ${fmtCnpj(empresa.cnpj)}) — competências ${periodo}`;
+        const pub = await publicarExport(u.id, empresaId, 'xlsx', gerarXlsx(pag.itens, titulo));
+        await auditar(u, 'EXPORT_XLSX', empresaId, { notas: pag.total, filtros }, ip);
+        return res.status(200).json({ success: true, ...pub, total: pag.total });
       }
 
       return res.status(400).json({ success: false, error: `action desconhecida: ${action}` });

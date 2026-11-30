@@ -8,7 +8,12 @@
  * Perfis: Administrador | Financeiro (decisão Messias 30/11/2026).
  * Cadastro/remoção de certificado: somente Administrador.
  *
- * Versão: 1.0 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.1 — 30/11/2026 — Messias + Claude DEV
+ *   v1.1: v2 do módulo — listarDocumentos (RPC nfse_listar_documentos),
+ *         documentoPorChave, eventosDaNota, historicoSync, cancelarJobSync;
+ *         listarEmpresas devolve sync_em_andamento. REQUER a migration
+ *         sql/2026-11-30_nfse_03_sync_e_listagem.sql (colunas sync_* + RPCs).
+ *   v1.0: versão inicial
  */
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -80,12 +85,14 @@ export interface EmpresaResumo {
   ultimo_teste_em: string | null;
   ultimo_teste_ok: boolean | null;
   total_documentos: number;
+  /** v1.1: há trava de sincronização válida (outra aba/usuário sincronizando) */
+  sync_em_andamento: boolean;
 }
 
 export async function listarEmpresas(): Promise<EmpresaResumo[]> {
   const { data, error } = await sb()
     .from('nfse_empresas')
-    .select('id, nome, cnpj, ambiente, ativo, pfx_cifrado, cert_subject, cert_cnpj, cert_valido_ate, cert_cadastrado_em, ultimo_nsu, ultima_sincronizacao, ultimo_teste_em, ultimo_teste_ok')
+    .select('id, nome, cnpj, ambiente, ativo, pfx_cifrado, cert_subject, cert_cnpj, cert_valido_ate, cert_cadastrado_em, ultimo_nsu, ultima_sincronizacao, ultimo_teste_em, ultimo_teste_ok, sync_lock_ate')
     .order('nome');
   if (error) throw new Error(`Erro ao listar empresas: ${error.message}`);
 
@@ -106,6 +113,7 @@ export async function listarEmpresas(): Promise<EmpresaResumo[]> {
       ultima_sincronizacao: e.ultima_sincronizacao,
       ultimo_teste_em: e.ultimo_teste_em, ultimo_teste_ok: e.ultimo_teste_ok,
       total_documentos: count || 0,
+      sync_em_andamento: !!e.sync_lock_ate && new Date(e.sync_lock_ate) > new Date(),
     });
   }
   return out;
@@ -185,4 +193,120 @@ export async function atualizarEmpresa(
     .update({ ...campos, atualizado_em: new Date().toISOString() })
     .eq('id', empresaId);
   if (error) throw new Error(`Erro ao atualizar empresa: ${error.message}`);
+}
+
+// ─── DOCUMENTOS (v1.1) ───────────────────────────────────────────────────────
+
+export const PAPEIS = ['EMITIDA', 'TOMADA', 'INTERMEDIARIA', 'OUTRO'] as const;
+
+export interface FiltrosDocumentos {
+  papel?: string | null;      // EMITIDA | TOMADA | INTERMEDIARIA | OUTRO
+  status?: string | null;     // ativa | cancelada
+  comp_de?: string | null;    // AAAA-MM (competência fiscal)
+  comp_ate?: string | null;
+  q?: string | null;          // busca livre
+}
+
+/** Normaliza filtros vindos da query/body; valores inválidos são descartados (nunca viram SQL). */
+export function filtrosValidos(f: Record<string, unknown>): FiltrosDocumentos {
+  const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const papel = s(f.papel).toUpperCase();
+  const status = s(f.status).toLowerCase();
+  const comp = (v: unknown) => (/^\d{4}-\d{2}$/.test(s(v)) ? s(v) : null);
+  const q = s(f.q).slice(0, 100);
+  return {
+    papel: (PAPEIS as readonly string[]).includes(papel) ? papel : null,
+    status: status === 'ativa' || status === 'cancelada' ? status : null,
+    comp_de: comp(f.comp_de),
+    comp_ate: comp(f.comp_ate),
+    q: q || null,
+  };
+}
+
+export interface ResumoDocumentos {
+  emitidas: number; valor_emitidas: number;
+  tomadas: number; valor_tomadas: number;
+  canceladas: number;
+  com_retencao: number; total_retido: number;
+  primeira_competencia: string | null; ultima_competencia: string | null;
+}
+
+export interface PaginaDocumentos {
+  total: number;
+  resumo: ResumoDocumentos;
+  itens: Array<Record<string, any>>;
+}
+
+/** Lista via RPC (RETURNS jsonb → sem o limite silencioso de 1000 linhas). */
+export async function listarDocumentos(
+  empresaId: string, f: FiltrosDocumentos, limite = 50, offset = 0,
+): Promise<PaginaDocumentos> {
+  const { data, error } = await sb().rpc('nfse_listar_documentos', {
+    p_empresa_id: empresaId,
+    p_papel: f.papel ?? null,
+    p_status: f.status ?? null,
+    p_comp_de: f.comp_de ?? null,
+    p_comp_ate: f.comp_ate ?? null,
+    p_busca: f.q ?? null,
+    p_limite: limite,
+    p_offset: offset,
+  });
+  if (error) throw new Error(`Erro ao listar notas: ${error.message}`);
+  const d = (data || {}) as any;
+  return { total: Number(d.total || 0), resumo: d.resumo || {}, itens: Array.isArray(d.itens) ? d.itens : [] };
+}
+
+export interface DocXml { chave_acesso: string; numero: string | null; competencia: string | null; xml_path: string }
+
+export async function documentoPorChave(empresaId: string, chave: string): Promise<DocXml | null> {
+  const { data, error } = await sb()
+    .from('nfse_documentos')
+    .select('chave_acesso, numero, competencia, xml_path')
+    .eq('empresa_id', empresaId).eq('tipo', 'NFSE').eq('chave_acesso', chave)
+    .order('nsu', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(`Erro ao buscar a nota: ${error.message}`);
+  return (data as DocXml) || null;
+}
+
+export async function eventosDaNota(empresaId: string, chave: string): Promise<any[]> {
+  const { data, error } = await sb()
+    .from('nfse_eventos')
+    .select('nsu, tipo_evento, descricao, dh_evento, cancelamento, recebido_em')
+    .eq('empresa_id', empresaId).eq('chave_nfse', chave)
+    .order('nsu');
+  if (error) throw new Error(`Erro ao listar eventos: ${error.message}`);
+  return data || [];
+}
+
+export async function historicoSync(empresaId: string, limite = 30): Promise<any[]> {
+  const { data, error } = await sb()
+    .from('nfse_sync_log')
+    .select('id, job_id, user_id, inicio, fim, nsu_inicial, nsu_final, novos_docs, status, mensagem, usuario:app_users(nome_usuario)')
+    .eq('empresa_id', empresaId)
+    .order('inicio', { ascending: false })
+    .limit(Math.min(Math.max(limite, 1), 100));
+  if (error) throw new Error(`Erro ao ler histórico: ${error.message}`);
+  return data || [];
+}
+
+/**
+ * Cancelamento pelo usuário: solta a trava e REGISTRA uma linha CANCELADO no log
+ * (as linhas PARCIAL anteriores do job ficam como estão — foram invocações bem-sucedidas).
+ * Uma invocação que esteja rodando neste instante perde a trava e para sem avançar o cursor.
+ */
+export async function cancelarJobSync(empresaId: string, jobId: string, u: UsuarioAtual): Promise<boolean> {
+  const { data, error } = await sb().rpc('nfse_liberar_lock_sync', { p_empresa_id: empresaId, p_job_id: jobId });
+  if (error) throw new Error(`Erro ao cancelar sincronização: ${error.message}`);
+  const { data: emp } = await sb().from('nfse_empresas').select('ultimo_nsu').eq('id', empresaId).maybeSingle();
+  const nsu = Number(emp?.ultimo_nsu ?? 0);
+  const agora = new Date().toISOString();
+  const { error: e2 } = await sb().from('nfse_sync_log').insert({
+    job_id: jobId, empresa_id: empresaId, user_id: u.id, inicio: agora, fim: agora,
+    nsu_inicial: nsu, nsu_final: nsu, novos_docs: 0, status: 'CANCELADO',
+    mensagem: `Cancelado por ${u.nome_usuario}.`,
+  });
+  if (e2) console.error('[nfse] registrar cancelamento falhou:', e2.message);
+  return data === true;
 }

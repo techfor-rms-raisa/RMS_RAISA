@@ -16,7 +16,12 @@
  *
  * Só GET: o módulo é de consulta — não emite, não cancela, não assina nada.
  *
- * Versão: 1.2 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.3 — 30/11/2026 — Messias + Claude DEV
+ *   v1.3: PRAZO por invocação (sincronização serverless): buscarLote(nsu, prazo)
+ *         limita o timeout de cada GET ao tempo restante e, se a retentativa
+ *         (429/5xx/rede) não couber no prazo, lança AdnPrazoError — retomável na
+ *         próxima invocação, sem estourar o maxDuration da Vercel. Sem prazo,
+ *         o comportamento é idêntico à v1.2.
  *   v1.2: cnpjConsulta OBRIGATÓRIO em toda chamada — desde 03/11/2026 o ADN
  *         responde 400 REJEICAO (Erros vazio, TipoConsulta InscricaoCertificado)
  *         quando o parâmetro falta. Confirmado no teste real de 30/11/2026 15:07.
@@ -43,6 +48,8 @@ export const AMBIENTES: Record<string, string> = {
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
 const MAX_TENTATIVAS = 5;
 const TIMEOUT_MS = 30_000;
+/** v1.3: abaixo disso não vale iniciar um GET/espera — devolve o controle ao chamador */
+const PRAZO_MINIMO_MS = 3_000;
 
 export class AdnError extends Error {
   status?: number;
@@ -52,6 +59,14 @@ export class AdnError extends Error {
     this.name = 'AdnError';
     this.status = status;
     this.corpo = corpo;
+  }
+}
+
+/** v1.3: o prazo da invocação acabou antes da resposta/retentativa — retomar na próxima. */
+export class AdnPrazoError extends AdnError {
+  constructor(mensagem: string, status?: number, corpo?: string) {
+    super(mensagem, status, corpo);
+    this.name = 'AdnPrazoError';
   }
 }
 
@@ -224,7 +239,7 @@ export class AdnClient {
     this.agent.destroy();
   }
 
-  private requisicao(url: string): Promise<RespostaHttp> {
+  private requisicao(url: string, timeoutMs: number = TIMEOUT_MS): Promise<RespostaHttp> {
     return new Promise((resolve, reject) => {
       const req = https.request(
         url,
@@ -232,7 +247,7 @@ export class AdnClient {
           method: 'GET',
           agent: this.agent,
           headers: { Accept: 'application/json', 'User-Agent': 'TECHFOR-RMS-RAISA-NFSe/1.0' },
-          timeout: TIMEOUT_MS,
+          timeout: timeoutMs,
         },
         (res) => {
           const chunks: Buffer[] = [];
@@ -245,21 +260,26 @@ export class AdnClient {
           });
         },
       );
-      req.on('timeout', () => req.destroy(new Error(`Timeout de ${TIMEOUT_MS / 1000}s`)));
+      req.on('timeout', () => req.destroy(new Error(`Timeout de ${Math.round(timeoutMs / 1000)}s`)));
       req.on('error', reject);
       req.end();
     });
   }
 
-  private async get(url: string): Promise<RespostaHttp> {
+  private async get(url: string, prazo?: number): Promise<RespostaHttp> {
     let erroFinal: AdnError | null = null;
     for (let tentativa = 1; tentativa <= MAX_TENTATIVAS; tentativa++) {
+      // v1.3: sem prazo → TIMEOUT_MS cheio (comportamento v1.2)
+      const restante = prazo ? prazo - Date.now() : TIMEOUT_MS;
+      if (restante < PRAZO_MINIMO_MS) {
+        throw new AdnPrazoError(`Prazo da invocação esgotado antes de chamar o ADN (${url})`, erroFinal?.status, erroFinal?.corpo);
+      }
       let resp: RespostaHttp;
       try {
-        resp = await this.requisicao(url);
+        resp = await this.requisicao(url, Math.min(TIMEOUT_MS, restante));
       } catch (e: any) {
         erroFinal = new AdnError(`Falha de rede ao chamar ${url}: ${e?.message || e}`);
-        await dormir(Math.min(2 ** tentativa, 20) * 1000);
+        await dormirNoPrazo(Math.min(2 ** tentativa, 20) * 1000, prazo, erroFinal);
         continue;
       }
       if (RETRY_STATUS.has(resp.status)) {
@@ -267,7 +287,7 @@ export class AdnClient {
         const esperaS = Number.isFinite(ra) && ra > 0 ? ra : Math.min(2 ** tentativa, 30);
         if (resp.status === 429) this.pausaMs = Math.min(this.pausaMs * 2, 10_000);
         erroFinal = new AdnError(`HTTP ${resp.status} em ${url}`, resp.status, resp.texto.slice(0, 500));
-        await dormir(esperaS * 1000);
+        await dormirNoPrazo(esperaS * 1000, prazo, erroFinal);
         continue;
       }
       return resp;
@@ -275,9 +295,12 @@ export class AdnClient {
     throw erroFinal || new AdnError(`Falha após ${MAX_TENTATIVAS} tentativas em ${url}`);
   }
 
-  /** Retorna { status, corpo }. 404 => fim do feed (corpo vazio). */
-  async buscarLote(nsu: number): Promise<{ status: number; corpo: any; bruto: string }> {
-    const resp = await this.get(`${this.base}/DFe/${nsu}?lote=true&cnpjConsulta=${this.cnpjConsulta}`);
+  /**
+   * Retorna { status, corpo }. 404 => fim do feed (corpo vazio).
+   * v1.3: `prazo` (epoch ms) opcional — ver AdnPrazoError.
+   */
+  async buscarLote(nsu: number, prazo?: number): Promise<{ status: number; corpo: any; bruto: string }> {
+    const resp = await this.get(`${this.base}/DFe/${nsu}?lote=true&cnpjConsulta=${this.cnpjConsulta}`, prazo);
     if (resp.status === 404) return { status: 404, corpo: {}, bruto: resp.texto };
     if (resp.status !== 200) {
       throw new AdnError(`A API respondeu HTTP ${resp.status} no NSU ${nsu}.`, resp.status, resp.texto.slice(0, 1000));
@@ -332,4 +355,16 @@ export class AdnClient {
 
 function dormir(ms: number): Promise<void> {
   return new Promise(r => setTimeout(r, ms));
+}
+
+/** v1.3: espera a retentativa só se couber no prazo; senão AdnPrazoError (retomável). */
+async function dormirNoPrazo(ms: number, prazo: number | undefined, erro: AdnError | null): Promise<void> {
+  if (prazo && Date.now() + ms > prazo - PRAZO_MINIMO_MS) {
+    throw new AdnPrazoError(
+      `Prazo da invocação esgotado aguardando retentativa do ADN (${erro?.message || 'sem detalhe'})`,
+      erro?.status,
+      erro?.corpo,
+    );
+  }
+  await dormir(ms);
 }
