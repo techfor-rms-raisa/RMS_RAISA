@@ -29,7 +29,8 @@
  * Pré-requisitos: sql/2026-11-30_nfse_01_schema.sql; env NFSE_MASTER_KEY;
  *                 npm i node-forge + @types/node-forge
  *
- * Versão: 1.1 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.2 — 30/11/2026 — Messias + Claude DEV
+ *   v1.2: AdnClient recebe o CNPJ da empresa (cnpjConsulta obrigatório no ADN).
  *   v1.1: FIX "action desconhecida: undefined" — useCrmApi envia a action na QUERY
  *         (?action=...) também no POST; agora o roteador lê query OU body.
  *         FIX "user_id obrigatório" — autenticar() aceita user_id na query ou no
@@ -173,7 +174,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           return res.status(400).json({ success: false, error: e?.message || 'Senha incorreta' });
         }
 
-        const client = new AdnClient(pfx, senha, empresa.ambiente);
+        const client = new AdnClient(pfx, senha, empresa.ambiente, empresa.cnpj);
         try {
           const teste = await client.testarConexao();
           await registrarTeste(empresaId, true);

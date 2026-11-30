@@ -8,7 +8,7 @@
  *
  * Contrato observado (manual dos contribuintes + ferramenta iurijw) — A SER
  * CONFIRMADO no primeiro "Conectar" real (ação do spike 30/11/2026):
- *   GET {base}/DFe/{nsu}?lote=true
+ *   GET {base}/DFe/{nsu}?lote=true&cnpjConsulta={cnpj}
  *     -> 200 JSON { StatusProcessamento, LoteDFe: [ {NSU, ChaveAcesso,
  *                   TipoDocumento ("NFSE"|"EVENTO"), TipoEvento, ArquivoXml (base64, gzip)} ] }
  *     -> 404 ou StatusProcessamento == "NENHUM_DOCUMENTO_LOCALIZADO" => fim do feed
@@ -16,7 +16,13 @@
  *
  * Só GET: o módulo é de consulta — não emite, não cancela, não assina nada.
  *
- * Versão: 1.1 — 30/11/2026 — Messias + Claude DEV
+ * Versão: 1.2 — 30/11/2026 — Messias + Claude DEV
+ *   v1.2: cnpjConsulta OBRIGATÓRIO em toda chamada — desde 03/11/2026 o ADN
+ *         responde 400 REJEICAO (Erros vazio, TipoConsulta InscricaoCertificado)
+ *         quando o parâmetro falta. Confirmado no teste real de 30/11/2026 15:07.
+ *         Contrato confirmado: StatusProcessamento ∈ DOCUMENTOS_LOCALIZADOS |
+ *         NENHUM_DOCUMENTO_LOCALIZADO | REJEICAO; NSU exclusivo (próxima página
+ *         parte do MAIOR NSU recebido, nunca +1); 404 + E2220 = fim da fila.
  *   v1.1: lerCertificado() usa OpenSSL nativo (tls.createSecureContext +
  *         crypto.X509Certificate) com node-forge como fallback — PFX exportado
  *         pelo Windows 11 falhava no forge ("Unsupported PKCS#12 SafeBag type").
@@ -193,12 +199,17 @@ export function decodificarArquivoXml(b64: string): string {
 export class AdnClient {
   readonly base: string;
   readonly ambiente: string;
+  /** CNPJ (14 dígitos) consultado — obrigatório no ADN desde 03/11/2026 */
+  readonly cnpjConsulta: string;
   private agent: https.Agent;
   /** pausa adaptativa entre lotes (429 dobra até 10s) — usada pela sincronização */
   pausaMs = 1000;
 
-  constructor(pfx: Buffer, senha: string, ambiente: string = 'producao') {
+  constructor(pfx: Buffer, senha: string, ambiente: string = 'producao', cnpjConsulta: string = '') {
     if (!AMBIENTES[ambiente]) throw new AdnError(`Ambiente desconhecido: ${ambiente}`);
+    const cnpj = cnpjConsulta.replace(/\D/g, '');
+    if (cnpj.length !== 14) throw new AdnError(`cnpjConsulta inválido (${cnpjConsulta}): o ADN exige o CNPJ de 14 dígitos.`);
+    this.cnpjConsulta = cnpj;
     this.ambiente = ambiente;
     this.base = AMBIENTES[ambiente];
     this.agent = new https.Agent({
@@ -266,7 +277,7 @@ export class AdnClient {
 
   /** Retorna { status, corpo }. 404 => fim do feed (corpo vazio). */
   async buscarLote(nsu: number): Promise<{ status: number; corpo: any; bruto: string }> {
-    const resp = await this.get(`${this.base}/DFe/${nsu}?lote=true`);
+    const resp = await this.get(`${this.base}/DFe/${nsu}?lote=true&cnpjConsulta=${this.cnpjConsulta}`);
     if (resp.status === 404) return { status: 404, corpo: {}, bruto: resp.texto };
     if (resp.status !== 200) {
       throw new AdnError(`A API respondeu HTTP ${resp.status} no NSU ${nsu}.`, resp.status, resp.texto.slice(0, 1000));
@@ -284,6 +295,7 @@ export class AdnClient {
     status_processamento: string | null;
     documentos_no_primeiro_lote: number;
     ambiente: string;
+    cnpj_consulta: string;
     amostra_bruta: string;
   }> {
     const { status, corpo, bruto } = await this.buscarLote(0);
@@ -302,13 +314,14 @@ export class AdnClient {
       status_processamento: corpo?.StatusProcessamento ?? null,
       documentos_no_primeiro_lote: lote.length,
       ambiente: this.ambiente,
+      cnpj_consulta: this.cnpjConsulta,
       amostra_bruta: amostra.slice(0, 6000),
     };
   }
 
   /** GET /NFSe/{chave}/Eventos — devolve (status, json) sem interpretar. */
   async eventosPorChave(chave: string): Promise<{ status: number; corpo: any }> {
-    const resp = await this.get(`${this.base}/NFSe/${encodeURIComponent(chave)}/Eventos`);
+    const resp = await this.get(`${this.base}/NFSe/${encodeURIComponent(chave)}/Eventos?cnpjConsulta=${this.cnpjConsulta}`);
     if (resp.status === 404) return { status: 404, corpo: {} };
     if (resp.status !== 200) {
       throw new AdnError(`HTTP ${resp.status} ao consultar eventos de ${chave}`, resp.status, resp.texto.slice(0, 500));
