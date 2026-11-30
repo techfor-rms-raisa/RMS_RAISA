@@ -10,7 +10,8 @@ export type UserRole =
   | 'Analista de R&S' 
   | 'Consulta' 
   | 'Cliente'
-  | 'SDR';  // 🆕 v58.4: Perfil SDR — acesso exclusivo ao módulo Prospect
+  | 'SDR'   // 🆕 v58.4: Perfil SDR — acesso exclusivo ao módulo Prospect
+  | 'Financeiro';  // 🆕 30/11/2026: Perfil Financeiro — acesso ao módulo FINANCEIRO (NFS-e Nacional)
 
 export interface User {
   id: number;

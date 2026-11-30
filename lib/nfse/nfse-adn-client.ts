@@ -1,0 +1,264 @@
+/**
+ * lib/nfse/nfse-adn-client.ts — Cliente da API do ADN (NFS-e Padrão Nacional)
+ *
+ * Port de app/adn_client.py (NFS-e Downloader TECHFOR) para Node/Vercel.
+ *
+ * Autenticação: mTLS com certificado A1 (.pfx) — https.Agent aceita o PKCS#12
+ * direto em memória (sem PEM temporário em disco, diferente do Python).
+ *
+ * Contrato observado (manual dos contribuintes + ferramenta iurijw) — A SER
+ * CONFIRMADO no primeiro "Conectar" real (ação do spike 30/11/2026):
+ *   GET {base}/DFe/{nsu}?lote=true
+ *     -> 200 JSON { StatusProcessamento, LoteDFe: [ {NSU, ChaveAcesso,
+ *                   TipoDocumento ("NFSE"|"EVENTO"), TipoEvento, ArquivoXml (base64, gzip)} ] }
+ *     -> 404 ou StatusProcessamento == "NENHUM_DOCUMENTO_LOCALIZADO" => fim do feed
+ *   GET {base}/NFSe/{chave}/Eventos
+ *
+ * Só GET: o módulo é de consulta — não emite, não cancela, não assina nada.
+ *
+ * Versão: 1.0 — 30/11/2026 — Messias + Claude DEV
+ */
+
+import https from 'https';
+import zlib from 'zlib';
+import forge from 'node-forge';
+
+export const AMBIENTES: Record<string, string> = {
+  producao:          'https://adn.nfse.gov.br/contribuintes',
+  producao_restrita: 'https://adn.producaorestrita.nfse.gov.br/contribuintes',
+};
+
+const RETRY_STATUS = new Set([429, 502, 503, 504]);
+const MAX_TENTATIVAS = 5;
+const TIMEOUT_MS = 30_000;
+
+export class AdnError extends Error {
+  status?: number;
+  corpo?: string;
+  constructor(mensagem: string, status?: number, corpo?: string) {
+    super(mensagem);
+    this.name = 'AdnError';
+    this.status = status;
+    this.corpo = corpo;
+  }
+}
+
+export interface InfoCertificado {
+  subject: string;
+  cnpj: string;
+  valido_ate: string;   // ISO
+  valido_desde: string; // ISO
+  emissor: string;
+  expirado: boolean;
+}
+
+export interface RespostaHttp {
+  status: number;
+  texto: string;
+  json: any | null;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+// ─── CERTIFICADO ─────────────────────────────────────────────────────────────
+
+/** O e-CNPJ ICP-Brasil traz "RAZAO SOCIAL:12345678000199" no CN. */
+function extrairCnpj(cn: string): string {
+  const m = cn.match(/:(\d{14})/);
+  return m ? m[1] : '';
+}
+
+/**
+ * Abre o .pfx com a senha e devolve os dados do certificado.
+ * Lança AdnError se a senha estiver errada ou o arquivo for inválido.
+ */
+export function lerCertificado(pfx: Buffer, senha: string): InfoCertificado {
+  let p12: forge.pkcs12.Pkcs12Pfx;
+  try {
+    const asn1 = forge.asn1.fromDer(forge.util.createBuffer(pfx.toString('binary')));
+    p12 = forge.pkcs12.pkcs12FromAsn1(asn1, false, senha);
+  } catch (e: any) {
+    throw new AdnError(`Não foi possível abrir o certificado: senha incorreta ou arquivo inválido (${e?.message || e}).`);
+  }
+
+  const certBag = forge.pki.oids.certBag;
+  const keyBag = forge.pki.oids.pkcs8ShroudedKeyBag;
+  const certs = (p12.getBags({ bagType: certBag })[certBag] || [])
+    .map(b => b.cert)
+    .filter((c): c is forge.pki.Certificate => !!c);
+  const chaves = (p12.getBags({ bagType: keyBag })[keyBag] || [])
+    .map(b => b.key)
+    .filter((k): k is forge.pki.rsa.PrivateKey => !!k);
+
+  if (!certs.length || !chaves.length) {
+    throw new AdnError('O arquivo .pfx não contém chave privada e certificado.');
+  }
+
+  // Certificado do titular = o que casa com a chave privada (os demais são a cadeia)
+  const chave = chaves[0];
+  const titular =
+    certs.find(c => {
+      const pub = c.publicKey as forge.pki.rsa.PublicKey;
+      return pub?.n && chave.n && pub.n.compareTo(chave.n) === 0;
+    }) || certs[0];
+
+  const fmt = (attrs: forge.pki.CertificateField[]) =>
+    attrs.map(a => `${a.shortName || a.name}=${a.value}`).join(', ');
+  const cn = String(titular.subject.getField('CN')?.value || '');
+  const agora = new Date();
+
+  return {
+    subject: fmt(titular.subject.attributes),
+    cnpj: extrairCnpj(cn),
+    valido_ate: titular.validity.notAfter.toISOString(),
+    valido_desde: titular.validity.notBefore.toISOString(),
+    emissor: fmt(titular.issuer.attributes),
+    expirado: titular.validity.notAfter < agora,
+  };
+}
+
+// ─── XML ─────────────────────────────────────────────────────────────────────
+
+/** ArquivoXml vem em base64 (às vezes URL-safe); o conteúdo costuma ser gzip. */
+export function decodificarArquivoXml(b64: string): string {
+  if (!b64) return '';
+  let norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+  norm += '='.repeat((4 - (norm.length % 4)) % 4);
+  let dados = Buffer.from(norm, 'base64');
+  if (dados.length > 2 && dados[0] === 0x1f && dados[1] === 0x8b) {
+    dados = zlib.gunzipSync(dados);
+  }
+  return dados.toString('utf8');
+}
+
+// ─── CLIENTE ─────────────────────────────────────────────────────────────────
+
+export class AdnClient {
+  readonly base: string;
+  readonly ambiente: string;
+  private agent: https.Agent;
+  /** pausa adaptativa entre lotes (429 dobra até 10s) — usada pela sincronização */
+  pausaMs = 1000;
+
+  constructor(pfx: Buffer, senha: string, ambiente: string = 'producao') {
+    if (!AMBIENTES[ambiente]) throw new AdnError(`Ambiente desconhecido: ${ambiente}`);
+    this.ambiente = ambiente;
+    this.base = AMBIENTES[ambiente];
+    this.agent = new https.Agent({
+      pfx,
+      passphrase: senha,
+      keepAlive: true,
+      maxSockets: 2,
+    });
+  }
+
+  fechar(): void {
+    this.agent.destroy();
+  }
+
+  private requisicao(url: string): Promise<RespostaHttp> {
+    return new Promise((resolve, reject) => {
+      const req = https.request(
+        url,
+        {
+          method: 'GET',
+          agent: this.agent,
+          headers: { Accept: 'application/json', 'User-Agent': 'TECHFOR-RMS-RAISA-NFSe/1.0' },
+          timeout: TIMEOUT_MS,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => {
+            const texto = Buffer.concat(chunks).toString('utf8');
+            let json: any = null;
+            try { json = texto ? JSON.parse(texto) : null; } catch { json = null; }
+            resolve({ status: res.statusCode || 0, texto, json, headers: res.headers });
+          });
+        },
+      );
+      req.on('timeout', () => req.destroy(new Error(`Timeout de ${TIMEOUT_MS / 1000}s`)));
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  private async get(url: string): Promise<RespostaHttp> {
+    let erroFinal: AdnError | null = null;
+    for (let tentativa = 1; tentativa <= MAX_TENTATIVAS; tentativa++) {
+      let resp: RespostaHttp;
+      try {
+        resp = await this.requisicao(url);
+      } catch (e: any) {
+        erroFinal = new AdnError(`Falha de rede ao chamar ${url}: ${e?.message || e}`);
+        await dormir(Math.min(2 ** tentativa, 20) * 1000);
+        continue;
+      }
+      if (RETRY_STATUS.has(resp.status)) {
+        const ra = Number(resp.headers['retry-after']);
+        const esperaS = Number.isFinite(ra) && ra > 0 ? ra : Math.min(2 ** tentativa, 30);
+        if (resp.status === 429) this.pausaMs = Math.min(this.pausaMs * 2, 10_000);
+        erroFinal = new AdnError(`HTTP ${resp.status} em ${url}`, resp.status, resp.texto.slice(0, 500));
+        await dormir(esperaS * 1000);
+        continue;
+      }
+      return resp;
+    }
+    throw erroFinal || new AdnError(`Falha após ${MAX_TENTATIVAS} tentativas em ${url}`);
+  }
+
+  /** Retorna { status, corpo }. 404 => fim do feed (corpo vazio). */
+  async buscarLote(nsu: number): Promise<{ status: number; corpo: any; bruto: string }> {
+    const resp = await this.get(`${this.base}/DFe/${nsu}?lote=true`);
+    if (resp.status === 404) return { status: 404, corpo: {}, bruto: resp.texto };
+    if (resp.status !== 200) {
+      throw new AdnError(`A API respondeu HTTP ${resp.status} no NSU ${nsu}.`, resp.status, resp.texto.slice(0, 1000));
+    }
+    if (resp.json === null) {
+      throw new AdnError('Resposta da API não é JSON válido.', resp.status, resp.texto.slice(0, 1000));
+    }
+    return { status: 200, corpo: resp.json, bruto: resp.texto };
+  }
+
+  /** Sonda o NSU 0 para validar certificado/mTLS. Devolve também o bruto para conferência. */
+  async testarConexao(): Promise<{
+    ok: true;
+    status_http: number;
+    status_processamento: string | null;
+    documentos_no_primeiro_lote: number;
+    ambiente: string;
+    amostra_bruta: string;
+  }> {
+    const { status, corpo, bruto } = await this.buscarLote(0);
+    const lote: any[] = Array.isArray(corpo?.LoteDFe) ? corpo.LoteDFe : [];
+    // amostra sem o base64 dos XMLs (pode ser enorme) — mostra as chaves do contrato
+    const amostra = status === 200
+      ? JSON.stringify({
+          ...corpo,
+          LoteDFe: lote.slice(0, 3).map(i => ({ ...i, ArquivoXml: i?.ArquivoXml ? `<base64 ${String(i.ArquivoXml).length} chars>` : i?.ArquivoXml })),
+          _total_itens_no_lote: lote.length,
+        }, null, 2)
+      : bruto;
+    return {
+      ok: true,
+      status_http: status,
+      status_processamento: corpo?.StatusProcessamento ?? null,
+      documentos_no_primeiro_lote: lote.length,
+      ambiente: this.ambiente,
+      amostra_bruta: amostra.slice(0, 6000),
+    };
+  }
+
+  /** GET /NFSe/{chave}/Eventos — devolve (status, json) sem interpretar. */
+  async eventosPorChave(chave: string): Promise<{ status: number; corpo: any }> {
+    const resp = await this.get(`${this.base}/NFSe/${encodeURIComponent(chave)}/Eventos`);
+    if (resp.status === 404) return { status: 404, corpo: {} };
+    if (resp.status !== 200) {
+      throw new AdnError(`HTTP ${resp.status} ao consultar eventos de ${chave}`, resp.status, resp.texto.slice(0, 500));
+    }
+    return { status: 200, corpo: resp.json ?? { _bruto: resp.texto.slice(0, 2000) } };
+  }
+}
+
+function dormir(ms: number): Promise<void> {
+  return new Promise(r => setTimeout(r, ms));
+}

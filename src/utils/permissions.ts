@@ -1,6 +1,7 @@
 /**
  * permissions.ts - Sistema Centralizado de Permissões
  * 
+ * 🆕 30/11/2026: Perfil Financeiro + podeUsarNfse() — módulo FINANCEIRO (NFS-e Nacional)
  * 🆕 v58.5: Adicionada podePrepararCampanha() para módulo Leads2B
  * 🆕 v58.4: Adicionado perfil SDR — acesso exclusivo ao módulo Prospect
  *            + podeUsarProspect() para controle centralizado
@@ -22,7 +23,7 @@ import { UserRole } from '@/types';
 export function getPerfisPodeVer(perfilLogado: UserRole): UserRole[] {
   switch (perfilLogado) {
     case 'Administrador':
-      return ['Administrador', 'Gestão de R&S', 'Gestão Comercial', 'Gestão de Pessoas', 'Analista de R&S', 'Consulta', 'Cliente', 'SDR'];
+      return ['Administrador', 'Gestão de R&S', 'Gestão Comercial', 'Gestão de Pessoas', 'Analista de R&S', 'Consulta', 'Cliente', 'SDR', 'Financeiro'];
     
     case 'Gestão de R&S':
       // Gestão de R&S vê todos EXCETO Admin e Gestão Comercial
@@ -34,6 +35,7 @@ export function getPerfisPodeVer(perfilLogado: UserRole): UserRole[] {
     case 'Consulta':
     case 'Cliente':
     case 'SDR':
+    case 'Financeiro':
       // Esses perfis só veem o próprio perfil (próprio usuário)
       return [perfilLogado];
     
@@ -48,7 +50,7 @@ export function getPerfisPodeVer(perfilLogado: UserRole): UserRole[] {
 export function getPerfisPodeCriar(perfilLogado: UserRole): UserRole[] {
   switch (perfilLogado) {
     case 'Administrador':
-      return ['Administrador', 'Gestão de R&S', 'Gestão Comercial', 'Gestão de Pessoas', 'Analista de R&S', 'Consulta', 'Cliente', 'SDR'];
+      return ['Administrador', 'Gestão de R&S', 'Gestão Comercial', 'Gestão de Pessoas', 'Analista de R&S', 'Consulta', 'Cliente', 'SDR', 'Financeiro'];
     
     case 'Gestão de R&S':
       // Gestão de R&S pode criar todos EXCETO Admin e Gestão Comercial
@@ -161,6 +163,18 @@ export function temAcessoReadOnlyRAISA(perfilLogado: UserRole): boolean {
 
 export function temAcessoRAISA(perfilLogado: UserRole): boolean {
   return temAcessoTotalRAISA(perfilLogado) || temAcessoReadOnlyRAISA(perfilLogado);
+}
+
+// ============================================
+// PERMISSÕES DO MÓDULO FINANCEIRO — 🆕 30/11/2026
+// ============================================
+
+/**
+ * Verifica se pode acessar o módulo FINANCEIRO › NFS-e Nacional
+ * Perfis: Administrador, Financeiro (espelhado no backend api/nfse.ts)
+ */
+export function podeUsarNfse(perfilLogado: UserRole): boolean {
+  return ['Administrador', 'Financeiro'].includes(perfilLogado);
 }
 
 // ============================================
