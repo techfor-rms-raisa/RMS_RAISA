@@ -9,6 +9,10 @@
  * 
  * 🆕 v58.4: Perfil SDR adicionado — acesso exclusivo ao módulo Prospect
  * Data: 15/03/2026
+ *
+ * 🆕 v59.0 — 01/12/2026: Perfil Financeiro em allUserRoles + badge (módulo FINANCEIRO › NFS-e Nacional).
+ *   Causa raiz: a lista de perfis era fixa aqui e não refletia a liberação feita em permissions.ts (30/11/2026),
+ *   por isso "Financeiro" nunca aparecia no select de Tipo de Usuário.
  */
 
 import React, { useState, useMemo } from 'react';
@@ -86,7 +90,8 @@ const ManageUsers: React.FC<ManageUsersProps> = ({ users, addUser, updateUser, c
         'Analista de R&S',
         'Consulta',
         'Cliente',
-        'SDR'
+        'SDR',
+        'Financeiro'   // 🆕 v59.0
     ];
 
     // Roles visíveis no filtro (apenas as que pode ver)
@@ -265,7 +270,8 @@ const ManageUsers: React.FC<ManageUsersProps> = ({ users, addUser, updateUser, c
             'Analista de R&S': 'bg-purple-100 text-purple-800',
             'Consulta': 'bg-gray-100 text-gray-800',
             'Cliente': 'bg-yellow-100 text-yellow-800',
-            'SDR': 'bg-teal-100 text-teal-800'
+            'SDR': 'bg-teal-100 text-teal-800',
+            'Financeiro': 'bg-emerald-100 text-emerald-800'   // 🆕 v59.0
         };
         return colors[role] || 'bg-gray-100 text-gray-800';
     };
