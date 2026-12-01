@@ -69,6 +69,8 @@ import CreciPage from './components/creci/CreciPage';
 import EspionagemPage from './components/espionagem/EspionagemPage';
 
 // 🆕 v66.0 (30/11/2026) — Módulo FINANCEIRO › NFS-e Nacional (Admin + Financeiro)
+// 🆕 v66.1 (01/12/2026) — Perfil Financeiro entra direto em 'nfse' (login + fallback do Dashboard),
+//   mesmo padrão do SDR (v58.4). Antes caía no Dashboard de Acompanhamento, que esse perfil não deve ver.
 import NfsePage from './components/nfse/NfsePage';
 
 // ============================================
@@ -240,7 +242,12 @@ const App: React.FC = () => {
   const handleLogin = (user: User) => {
     setCurrentUser(user);
     // 🆕 v58.4: SDR vai direto para Prospect — não tem acesso ao Dashboard RMS
-    setCurrentView(user.tipo_usuario === 'SDR' ? 'prospect_search' : 'dashboard');
+    // 🆕 v66.1: Financeiro vai direto para NFS-e Nacional — não tem acesso ao Dashboard RMS
+    setCurrentView(
+      user.tipo_usuario === 'SDR' ? 'prospect_search'
+      : user.tipo_usuario === 'Financeiro' ? 'nfse'
+      : 'dashboard'
+    );
     // ✅ Carregar dados APÓS autenticação bem-sucedida
     loadAllData();
     
@@ -740,6 +747,10 @@ const App: React.FC = () => {
         // 🆕 v58.4: SDR não tem acesso ao Dashboard RMS — redireciona para Prospect
         if (currentUser?.tipo_usuario === 'SDR') {
           return <ProspectSearchPage />;
+        }
+        // 🆕 v66.1: Financeiro não tem acesso ao Dashboard RMS — redireciona para NFS-e Nacional
+        if (currentUser?.tipo_usuario === 'Financeiro') {
+          return <NfsePage currentUser={currentUser} />;
         }
         return <Dashboard 
           consultants={consultants} 
