@@ -53,6 +53,8 @@ export type View =
   | 'creci_page'
   // ESPIONAGEM View — 🆕 v64.0 (07/08/2026) — módulo Espionagem Estratégica
   | 'espionagem'
+  // FINANCEIRO View — 🆕 30/11/2026 — módulo NFS-e Nacional (Admin + Financeiro)
+  | 'nfse'
   // Movimentações e Posição
   | 'movimentacoes' | 'posicao_comercial' | 'profiles';
 

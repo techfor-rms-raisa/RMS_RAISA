@@ -68,6 +68,9 @@ import CreciPage from './components/creci/CreciPage';
 // 🆕 v64.0 (07/08/2026) — Módulo Espionagem Estratégica (Sidebar próprio)
 import EspionagemPage from './components/espionagem/EspionagemPage';
 
+// 🆕 v66.0 (30/11/2026) — Módulo FINANCEIRO › NFS-e Nacional (Admin + Financeiro)
+import NfsePage from './components/nfse/NfsePage';
+
 // ============================================
 // CRM & CAMPANHAS (v60.0 — Fase 1A, 29/05/2026)
 // Layout container com sub-navegação interna.
@@ -658,6 +661,13 @@ const App: React.FC = () => {
               <EspionagemPage currentUser={currentUser!} />
             </div>
           );
+
+      // ============================================
+      // FINANCEIRO — 🆕 v66.0 (30/11/2026)
+      // NFS-e Nacional (download via ADN com certificado A1)
+      // ============================================
+      case 'nfse':
+          return <NfsePage currentUser={currentUser!} />;
 
       // ============================================
       // CRM & CAMPANHAS — v60.0 (Fase 1A)

@@ -42,7 +42,12 @@
  *   (Gupy, LinkedIn Jobs, Vagas.com, Programathor). RBAC igual aos demais
  *   itens do PROSPECT (Admin, Gestão Comercial, SDR).
  *
- * Data: 18/10/2026
+ *
+ * 🆕 v66.0 (30/11/2026 — Módulo FINANCEIRO):
+ * - Nova seção "FINANCEIRO" no TOPO do menu (decisão Messias 30/11/2026),
+ *   item "NFS-e Nacional" → view 'nfse'. Visível só para Administrador + Financeiro.
+ *
+ * Data: 30/11/2026
  */
 
 import React, { useState, useEffect } from 'react';
@@ -85,6 +90,20 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, currentView, onNavigate,
     useEffect(() => {
         localStorage.setItem('orbit_sidebar_collapsed', String(isCollapsed));
     }, [isCollapsed]);
+
+    // ============================================
+    // ITENS DO MENU FINANCEIRO — 🆕 v66.0 (30/11/2026)
+    // Download de NFS-e Nacional (ADN) com certificado A1. RBAC: Admin + Financeiro.
+    // ============================================
+
+    const financeiroItems = [
+        { 
+            view: 'nfse', 
+            label: 'NFS-e Nacional', 
+            icon: 'fa-solid fa-file-invoice', 
+            roles: ['Administrador', 'Financeiro'] 
+        },
+    ] as any;
 
     // ============================================
     // ITENS DO MENU RMS
@@ -483,6 +502,10 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, currentView, onNavigate,
     const temAcessoCRM = ['Administrador', 'Gestão de R&S', 'Gestão Comercial', 'Analista de R&S', 'SDR']
         .includes(currentUser.tipo_usuario);
 
+    // 🆕 v66.0 (30/11/2026) — FINANCEIRO: Admin + Financeiro
+    const temAcessoFINANCEIRO = ['Administrador', 'Financeiro']
+        .includes(currentUser.tipo_usuario);
+
     return (
         <aside 
             className={`
@@ -504,6 +527,23 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, currentView, onNavigate,
             </div>
 
             <div className="flex-1 overflow-y-auto overflow-x-hidden py-4 custom-scrollbar">
+                {/* FINANCEIRO — 🆕 v66.0 (30/11/2026) — topo do menu, só Admin + Financeiro */}
+                {temAcessoFINANCEIRO && (
+                    <>
+                        <SidebarSection 
+                            title="FINANCEIRO"
+                            subtitle="Notas Fiscais & Fiscal"
+                            items={financeiroItems}
+                            currentUserRole={currentUser.tipo_usuario}
+                            currentView={currentView}
+                            isCollapsed={isCollapsed}
+                            onNavigate={onNavigate}
+                        />
+
+                        <div className="my-2 border-t border-gray-700 mx-4 opacity-50"></div>
+                    </>
+                )}
+
                 <SidebarSection 
                     title="RMS"
                     subtitle="Risk Management Systems"
