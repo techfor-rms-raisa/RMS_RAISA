@@ -59,6 +59,14 @@
  *   • senioridade 'pleno' fixa removida do payload (enviesava o prompt)
  *   • gerarHashCV delega ao serviço (mesmo algoritmo — cache existente continua válido)
  *   • Análise gravada já vinculada à candidatura pessoa×vaga quando ela existir
+ * - v5.3 (02/12/2026): Resultado da Análise de Adequação sempre coerente com a vaga selecionada
+ *   • Trocar Cliente/Vaga no dropdown limpa o resultado anterior (antes o painel continuava
+ *     exibindo score/gaps/perguntas da vaga anterior sob o rótulo da nova vaga — parecia que a IA
+ *     "lia a vaga anterior"; a IA sempre recebeu a vaga correta, o problema era só de estado/exibição)
+ *   • Dropdowns de Cliente/Vaga desabilitados enquanto há análise em andamento (evita corrida:
+ *     resposta da vaga A chegando com a vaga B já selecionada)
+ *   • Resultado carrega vaga_id/vaga_titulo e o cabeçalho mostra "Análise para: <vaga>"
+ *   • Helper limparResultadoAdequacao() centraliza o reset dos estados do resultado
  */
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -190,6 +198,9 @@ interface AnaliseAdequacaoResultado {
   motivo_parcial: string | null;
   requisitos_avaliados: number;
   modelo_ia?: string;
+  // v5.3 — vaga para a qual este resultado foi gerado (exibida no cabeçalho do painel)
+  vaga_id: number;
+  vaga_titulo: string;
 }
 
 // ============================================
@@ -1221,7 +1232,9 @@ const AnaliseRisco: React.FC = () => {
           analise_parcial: d.analise_parcial === true,
           motivo_parcial: d.motivo_parcial ?? null,
           requisitos_avaliados: (d.requisitos_imprescindiveis?.length || 0) + (d.requisitos_muito_desejaveis?.length || 0) + (d.requisitos_desejaveis?.length || 0),
-          modelo_ia: d.modelo_ia || cacheExistente.modelo_ia
+          modelo_ia: d.modelo_ia || cacheExistente.modelo_ia,
+          vaga_id: vagaSelecionada.id,          // v5.3
+          vaga_titulo: vagaSelecionada.titulo   // v5.3
         });
         setAnaliseDoCache(true);
         setAbaResultado('resumo');
@@ -1288,7 +1301,9 @@ const AnaliseRisco: React.FC = () => {
         analise_parcial: data.analise_parcial === true,
         motivo_parcial: data.motivo_parcial ?? null,
         requisitos_avaliados: (data.requisitos_imprescindiveis?.length || 0) + (data.requisitos_muito_desejaveis?.length || 0) + (data.requisitos_desejaveis?.length || 0),
-        modelo_ia: data.modelo_ia
+        modelo_ia: data.modelo_ia,
+        vaga_id: vagaSelecionada.id,          // v5.3
+        vaga_titulo: vagaSelecionada.titulo   // v5.3
       };
 
       if (!analiseFormatada.veredicto_confiavel) {
@@ -1732,6 +1747,19 @@ const AnaliseRisco: React.FC = () => {
     return gaps;
   };
 
+  // v5.3: Limpa SOMENTE o resultado da análise (mantém arquivo/texto do CV).
+  // Chamado ao trocar Cliente/Vaga — o resultado exibido pertence à vaga anterior e não pode
+  // permanecer na tela sob o rótulo da nova vaga.
+  const limparResultadoAdequacao = () => {
+    setAnalise(null);
+    setAnaliseAdequacao(null);
+    setAnaliseDoCache(false);
+    setSalvouBanco(false);
+    setDadosParaSalvarManual(null);
+    setErro(null);
+    setAbaResultado('resumo');
+  };
+
   const handleLimpar = () => {
     setArquivo(null);
     setTextoExtraido('');
@@ -2139,10 +2167,12 @@ const AnaliseRisco: React.FC = () => {
                     </label>
                     <select
                       value={clienteSelecionadoId || ''}
+                      disabled={isAnalisandoAdequacao || isAnalisando} // v5.3: evita troca durante análise em andamento
                       onChange={(e) => {
                         const novoClienteId = e.target.value ? Number(e.target.value) : null;
                         setClienteSelecionadoId(novoClienteId);
                         setVagaSelecionada(null); // Limpar vaga ao mudar cliente
+                        limparResultadoAdequacao(); // v5.3: resultado anterior não pertence à nova seleção
                       }}
                       className="w-full p-3 border rounded-lg bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     >
@@ -2165,8 +2195,13 @@ const AnaliseRisco: React.FC = () => {
                     </label>
                     <select
                       value={vagaSelecionada?.id || ''}
+                      disabled={isAnalisandoAdequacao || isAnalisando} // v5.3: evita corrida (resposta da vaga A com a vaga B selecionada)
                       onChange={(e) => {
                         const vaga = vagas.find(v => v.id === Number(e.target.value));
+                        // v5.3: só limpa se a vaga realmente mudou (reselecionar a mesma não descarta o resultado)
+                        if ((vaga?.id ?? null) !== (vagaSelecionada?.id ?? null)) {
+                          limparResultadoAdequacao();
+                        }
                         setVagaSelecionada(vaga || null);
                       }}
                       className="w-full p-3 border rounded-lg bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
@@ -2486,6 +2521,11 @@ const AnaliseRisco: React.FC = () => {
                   const estilo = getRecomendacaoStyle(recExibida);
                   return (
                 <div className={`p-4 rounded-xl border ${estilo.bg} ${estilo.border}`}>
+                  {/* v5.3: identifica a vaga à qual este resultado pertence */}
+                  <p className="text-xs text-gray-500 mb-2 flex items-center gap-1">
+                    <Briefcase className="w-3.5 h-3.5 flex-shrink-0" />
+                    Análise para: <strong className="text-gray-700">{analiseAdequacao.vaga_titulo}</strong>
+                  </p>
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-sm text-gray-600">Score de Adequação</p>

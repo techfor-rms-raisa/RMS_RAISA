@@ -25,6 +25,11 @@
 // - Vínculo automático: linha de cache criada pelo AnaliseRisco (candidatura_id NULL)
 //   é vinculada à candidatura (UPDATE) em vez de gerar linha duplicada.
 // - status: 'concluida' gravado explicitamente (o cache do AnaliseRisco filtra por ele).
+//
+// 🔧 v1.2 — 2026-12-02: carregarAnalise zera o estado `analise` quando NÃO encontra linha válida
+//   (ou quando a linha é descartada pelo CONF-01). Antes, o estado anterior permanecia e um
+//   componente que reaproveitasse o hook (modal montado, troca de candidatura/vaga) continuava
+//   exibindo a análise da candidatura/vaga anterior.
 // ============================================================
 
 import { useState, useCallback } from 'react';
@@ -324,6 +329,7 @@ export function useAnaliseAdequacao(opcoes?: OpcoesHook): UseAnaliseAdequacaoRet
 
       if (!data) {
         console.log('[useAnaliseAdequacao] Nenhuma análise encontrada');
+        setAnalise(null); // v1.2: não manter resultado de outra candidatura/vaga no estado
         return null;
       }
 
@@ -332,6 +338,7 @@ export function useAnaliseAdequacao(opcoes?: OpcoesHook): UseAnaliseAdequacaoRet
       // CONF-01: linhas antigas podem não ter veredicto_confiavel no JSON → derivar da linha
       if (analiseCarregada && !analiseEhConfiavel(analiseCarregada)) {
         console.warn('⚠️ [useAnaliseAdequacao][CONF-01] Linha do cache sem veredicto confiável — ignorada');
+        setAnalise(null); // v1.2
         return null;
       }
 
@@ -344,6 +351,7 @@ export function useAnaliseAdequacao(opcoes?: OpcoesHook): UseAnaliseAdequacaoRet
 
     } catch (err: any) {
       console.error('❌ [useAnaliseAdequacao] Erro ao carregar:', err.message);
+      setAnalise(null); // v1.2
       return null;
     }
   }, []);
