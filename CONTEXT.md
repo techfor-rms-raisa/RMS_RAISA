@@ -603,13 +603,13 @@ Ao final de cada sessão importante, registrar no CONTEXT.md:
 
 | Módulo | Arquivos | Tamanho | Última modificação |
 |---|---|---|---|
-| `api/` | 88 arquivos | 1.59 MB | 05/12/2026 |
-| `src/components/` | 198 arquivos | 903.0 KB | 05/12/2026 |
+| `api/` | 88 arquivos | 1.59 MB | 06/12/2026 |
+| `src/components/` | 198 arquivos | 903.0 KB | 06/12/2026 |
 | `src/pages/` | 0 arquivos | 0 KB | N/A |
-| `src/contexts/` | 2 arquivos | 2.3 KB | 05/12/2026 |
-| `src/types/` | 6 arquivos | 31.7 KB | 05/12/2026 |
-| `database/` | 0 arquivos | 109.5 KB | 05/12/2026 |
-| `scripts/` | 1 arquivos | 15.3 KB | 05/12/2026 |
+| `src/contexts/` | 2 arquivos | 2.3 KB | 06/12/2026 |
+| `src/types/` | 6 arquivos | 31.7 KB | 06/12/2026 |
+| `database/` | 0 arquivos | 109.5 KB | 06/12/2026 |
+| `scripts/` | 1 arquivos | 15.3 KB | 06/12/2026 |
 
 ### Endpoints API ativos
 - `api/analise-adequacao-perfil.ts`
